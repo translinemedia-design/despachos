@@ -49,29 +49,45 @@ function tarjeta(o,clase){
       (!o.c?'<span class="chip espera">Cliente aún no envía sus datos</span>':'')+
       (o.corregida?'<span class="chip cobrar">⚠️ PEDIDO CORREGIDO: REVISA LOS PRODUCTOS</span>':'')+
       (bloqueada(o)?'<span class="chip cobrar">⏳ ESPERA: SE PIDIÓ '+(o.sol.tipo==="anulacion"?"ANULAR":"CORREGIR")+' ESTE PEDIDO</span>':'')+
-      (o.bultos&&o.estado!=="Pendiente"&&o.estado!=="Alistado"?'<span class="chip">'+o.bultos+' bulto'+(o.bultos>1?'s':'')+'</span>':'')+'</div>'+
+      (o.bultos&&o.estado!=="Pendiente"&&o.estado!=="Alistado"?'<span class="chip">'+o.bultos+(sinEmb(o)?' pieza':' bulto')+(o.bultos>1?'s':'')+'</span>':'')+'</div>'+
     '<ul class="prod">'+o.productos.map(x=>'<li><span class="q">'+x.q+' ×</span><span>'+esc(x.p)+(x.s?'<small>'+esc(x.s)+'</small>':'')+(x.tubo?'<span class="tubo-al'+(x.tubo.q?'':' no')+'">'+esc(TLtubo(x))+'</span>':'')+'</span></li>').join("")+'</ul>'+
     '<div class="total">'+total+' producto'+(total===1?'':'s')+' en total</div>'+
+    (horarioTxt(o)&&o.estado!=="Entregado"?'<div class="obs hor">🕒 <b>Entregar: '+esc(horarioTxt(o))+'</b></div>':'')+
     (o.obs?'<div class="obs">📝 '+esc(o.obs)+'</div>':'')+
     (o.config&&o.config.fabrica?'<div class="cfg-box hecho"><b>⚙️ Va con la configuración de fábrica</b></div>':'')+
     (o.config&&!o.config.fabrica?'<div class="cfg-box'+(o.config.hecho?' hecho':'')+'"><b>⚙️ Configuración de drivers '+(o.config.hecho?'✓ hecha por '+esc(o.config.hechoPor):'pendiente')+'</b>'+
       '<button type="button" class="alm-btn sec chico ver-cfg" style="margin:6px 0 0">Ver configuración</button></div>':'');
 }
 const PAGO_BLOQUEA=["Pendiente","Adelanto · saldo antes de despachar"];
+const horarioTxt=o=>[o.fechaEntrega?o.fechaEntrega.split("-").reverse().join("/"):"",o.horario||""].filter(Boolean).join(" · ");
+const sinEmb=o=>o.embalaje==="Sin embalaje";
+const etiqListas=o=>!!(o.t&&o.t.impreso)||sinEmb(o);
+const porFecha=(a,b)=>(a.fechaEntrega||"9999")<(b.fechaEntrega||"9999")?-1:(a.fechaEntrega||"9999")>(b.fechaEntrega||"9999")?1:0;
 const bloqueada=o=>!!(o.sol&&o.sol.estado==="Solicitada");
 
 /* ---------- pintar ---------- */
 function pintar(){
   const devolver=ordenes.filter(o=>o.estado==="Anulada"&&o.devolverEstante);
-  const nuevos=ordenes.filter(o=>o.estado==="Pendiente");
-  const alistados=ordenes.filter(o=>o.estado==="Alistado");
+  const nuevos=ordenes.filter(o=>o.estado==="Pendiente").sort(porFecha);
+  const alistados=ordenes.filter(o=>o.estado==="Alistado").sort(porFecha);
+  const regresan=ordenes.filter(o=>(o.ajustes||[]).some(a=>!a.recibido));
   const emb=ordenes.filter(o=>o.estado==="Embalado");
   const hoy=ordenes.filter(o=>(o.estado==="Despachado"||o.estado==="Entregado")&&o.t&&String(o.t.Despachado||"").startsWith(hoyTxt()));
-  const porImp=emb.filter(o=>o.c&&!(o.t&&o.t.impreso)).length;
+  const porImp=emb.filter(o=>o.c&&!etiqListas(o)).length;
   const setN=(id,n)=>{const e=$(id);e.textContent=n;e.classList.toggle("cero",!n)};
-  setN("#n-alistar",nuevos.length+alistados.length+devolver.length);
-  const dv=$("#devolver"); dv.innerHTML=""; dv.hidden=!devolver.length;
-  if(devolver.length) dv.innerHTML='<h2>🔙 Pedidos anulados: devolver los productos al estante</h2>';
+  setN("#n-alistar",nuevos.length+alistados.length+devolver.length+regresan.length);
+  const dv=$("#devolver"); dv.innerHTML=""; dv.hidden=!devolver.length&&!regresan.length;
+  if(regresan.length) dv.insertAdjacentHTML("beforeend",'<h2>↩️ Productos que regresan de una entrega</h2>');
+  regresan.forEach(o=>(o.ajustes||[]).forEach((a,k)=>{ if(a.recibido) return;
+    const d=document.createElement("div"); d.className="pedido espera";
+    d.innerHTML='<div class="cab"><span class="od">'+esc(o.codigo)+'</span><span class="quien">Vendedor: '+esc(o.vendedor)+'</span></div><div class="dest">'+esc(destino(o))+'</div>'+
+      '<ul class="prod">'+a.items.map(x=>'<li><span class="q">'+x.q+' ×</span><span>'+esc(x.p)+(x.s?'<small>'+esc(x.s)+'</small>':'')+'</span></li>').join("")+'</ul>'+
+      '<div class="obs">Motivo: '+esc(a.motivo)+(a.reemplazo?' · Se repone con '+esc(a.reemplazo):'')+'</div>'+
+      '<div class="acc"><button type="button" class="alm-btn ancho">✓ Ya llegaron al almacén</button></div>';
+    d.querySelector("button").onclick=async e=>{ const r=await TLConfirm({titulo:"¿Llegaron estos productos de "+o.codigo+"?",texto:a.items.map(x=>x.q+" × "+x.p).join(", "),si:"Sí, ya están aquí",no:"Todavía no"}); if(!r.ok) return;
+      e.target.disabled=true; try{ const j=await api({action:"ajusteRecibido",codigo:o.codigo,idx:k}); reemplazar(j.orden); pintar(); toast("✓ "+o.codigo+": productos recibidos"); }catch(err){ e.target.disabled=false; toast(msg(err)); } };
+    dv.appendChild(d); }));
+  if(devolver.length) dv.insertAdjacentHTML("beforeend",'<h2>🔙 Pedidos anulados: devolver los productos al estante</h2>');
   devolver.forEach(o=>{ const d=document.createElement("div"); d.className="pedido espera";
     d.innerHTML=tarjeta(o)+'<div class="obs">Motivo: '+esc(o.sol?o.sol.motivo:"")+'</div><div class="acc"><button type="button" class="alm-btn ancho" data-a="devuelto">✓ Ya devolví los productos al estante</button></div>';
     d.querySelector('[data-a="devuelto"]').onclick=async e=>{ const r=await TLConfirm({titulo:"¿Devolviste todos los productos de "+o.codigo+" al estante?",si:"Sí, ya están",no:"Todavía no"}); if(!r.ok) return;
@@ -114,6 +130,7 @@ function cardAlistar(o){
 }
 function cardEmbalar(o){
   const d=document.createElement("div"); d.className="pedido alistado";
+  if(sinEmb(o)) return cardSinEmb(o,d);
   d.innerHTML=tarjeta(o)+'<div class="bultos-box"><label>¿Cuántos bultos?</label><div class="stepper"><button type="button" aria-label="Uno menos">−</button><input type="tel" inputmode="numeric" value="'+(o.bultos||1)+'" aria-label="Bultos"><button type="button" aria-label="Uno más">+</button></div>'+
     '<button type="button" class="alm-btn azul ancho" data-a="emb" '+(bloqueada(o)?'disabled':'')+'>📦 Ya está embalado</button></div>'+
     '<div class="acc"><button type="button" class="deshacer">↩ Volver a "Nuevos"</button></div>';
@@ -124,18 +141,36 @@ function cardEmbalar(o){
   verCfg(d,o);
   return d;
 }
+/* Sin embalaje: no se embala ni se imprimen etiquetas. Solo se cuentan las piezas y queda lista para salir. */
+function cardSinEmb(o,d){
+  const piezas=o.bultos||o.productos.reduce((a,x)=>a+(+x.q||0)+((x.tubo&&x.tubo.q)||0),0);
+  d.innerHTML=tarjeta(o)+'<div class="aviso-sin">📭 <b>Sin embalaje:</b> no se embala ni lleva etiquetas.</div>'+
+    '<div class="bultos-box"><label>¿Cuántas piezas van?</label><div class="stepper"><button type="button" aria-label="Una menos">−</button><input type="tel" inputmode="numeric" value="'+piezas+'" aria-label="Piezas"><button type="button" aria-label="Una más">+</button></div>'+
+    '<button type="button" class="alm-btn ancho" data-a="emb" '+(bloqueada(o)?'disabled':'')+'>✅ Listo para salir</button></div>'+
+    '<div class="acc"><button type="button" class="deshacer">↩ Volver a "Nuevos"</button></div>';
+  const inp=d.querySelector(".stepper input"), [menos,mas]=d.querySelectorAll(".stepper button");
+  menos.onclick=()=>{inp.value=Math.max(1,(parseInt(inp.value,10)||1)-1)}; mas.onclick=()=>{inp.value=Math.min(999,(parseInt(inp.value,10)||1)+1)};
+  d.querySelector('[data-a="emb"]').onclick=e=>{const n=parseInt(inp.value,10); if(!(n>=1&&n<=999)){toast("Escribe cuántas piezas van");return} estado(o,"Embalado",n,e.target)};
+  d.querySelector(".deshacer").onclick=e=>estado(o,"Pendiente",null,e.target);
+  verCfg(d,o);
+  return d;
+}
 function cardImprimir(o){
-  const d=document.createElement("div"); const impresa=!!(o.t&&o.t.impreso);
+  const d=document.createElement("div"); const impresa=etiqListas(o), sin=sinEmb(o)&&!(o.t&&o.t.impreso);
   d.className="pedido "+(o.c?(impresa?"listo":""):"espera");
   let acc;
   if(!o.c) acc='<button type="button" class="alm-btn sec ancho" disabled>⏳ Esperando los datos del cliente</button>';
   else if(!impresa) acc='<div class="bultos-box"><label>Etiquetas de flechas</label><div class="stepper"><button type="button" aria-label="Una menos">−</button><input type="tel" inputmode="numeric" value="'+(o.flechas||o.bultos*2)+'" aria-label="Flechas"><button type="button" aria-label="Una más">+</button></div></div>'+
     '<button type="button" class="alm-btn azul ancho" data-a="imp" '+(bloqueada(o)?'disabled':'')+'>🖨️ Imprimir '+o.bultos+' etiqueta'+(o.bultos>1?'s':'')+' + flechas</button>';
+  else if(sin&&o.ruta) acc='<span class="chip" style="background:#DCEEFB;color:#14507E">🗂️ En la hoja de ruta '+esc(o.ruta)+' · falta aprobar la salida</span>';
+  else if(sin&&PAGO_BLOQUEA.includes(o.pago)) acc='<span class="quien" style="flex-basis:100%">Lista. Podrá salir cuando el vendedor confirme el pago completo.</span>';
+  else if(sin) acc='<a class="alm-btn ancho" style="text-align:center;text-decoration:none" href="ruta.html">🗂️ Lista para la hoja de ruta</a>'+
+    '<button type="button" class="deshacer" data-a="desp">Salió sin hoja de ruta (p. ej. recojo en tienda)</button><button type="button" class="deshacer" data-a="re">Imprimir etiqueta de todas formas</button>';
   else if(o.ruta) acc='<span class="chip" style="background:#DCEEFB;color:#14507E">🗂️ En la hoja de ruta '+esc(o.ruta)+' · falta aprobar la salida</span><button type="button" class="alm-btn sec" data-a="re">Reimprimir</button><button type="button" class="alm-btn sec" data-a="masfl">➕ Más flechas</button>';
   else if(PAGO_BLOQUEA.includes(o.pago)) acc='<span class="quien" style="flex-basis:100%">Etiquetas listas. Podrá salir cuando el vendedor confirme el pago completo.</span><button type="button" class="alm-btn sec" data-a="re">Reimprimir</button><button type="button" class="alm-btn sec" data-a="masfl">➕ Más flechas</button>';
   else acc='<a class="alm-btn ancho" style="text-align:center;text-decoration:none" href="ruta.html">🗂️ Lista para la hoja de ruta</a><button type="button" class="alm-btn sec" data-a="re">Reimprimir</button><button type="button" class="alm-btn sec" data-a="masfl">➕ Más flechas</button>'+
     '<button type="button" class="deshacer" data-a="desp">Salió sin hoja de ruta (p. ej. recojo en tienda)</button>';
-  d.innerHTML=tarjeta(o)+'<div class="acc">'+acc+'</div>'+(o.estado==="Embalado"&&!impresa?'<div class="acc"><button type="button" class="deshacer" data-a="atras">↩ Volver a "Alistados"</button></div>':'');
+  d.innerHTML=tarjeta(o)+'<div class="acc">'+acc+'</div>'+(o.estado==="Embalado"&&(!impresa||sin)&&!o.ruta?'<div class="acc"><button type="button" class="deshacer" data-a="atras">↩ Volver a "Alistados"</button></div>':'');
   const on=(a,fn)=>{const b=d.querySelector('[data-a="'+a+'"]'); if(b) b.onclick=fn;};
   const fl=d.querySelector(".stepper input");
   if(fl){ const [m,p]=d.querySelectorAll(".stepper button"); m.onclick=()=>{fl.value=Math.max(0,(parseInt(fl.value,10)||0)-1)}; p.onclick=()=>{fl.value=Math.min(99,(parseInt(fl.value,10)||0)+1)}; }
@@ -149,7 +184,7 @@ function cardImprimir(o){
   verCfg(d,o);
   return d;
 }
-const MSGS={permiso:"Tu usuario no puede hacer esto.",sin_datos:"Falta que el cliente envíe sus datos.",config:"Primero confirma la configuración.",solicitud:"Espera: se pidió anular o corregir este pedido.",anulada:"Este pedido fue anulado."};
+const MSGS={estado:"Este pedido ya cambió. Actualiza la pantalla.",permiso:"Tu usuario no puede hacer esto.",sin_datos:"Falta que el cliente envíe sus datos.",config:"Primero confirma la configuración.",solicitud:"Espera: se pidió anular o corregir este pedido.",anulada:"Este pedido fue anulado."};
 const msg=e=>MSGS[e.message]||"No se pudo guardar. Revisa el internet e intenta de nuevo.";
 /* Reimprimir solo una parte: rango de bultos (p. ej. del 47 al 65 si se acabó el rollo) y/o flechas extra. */
 function reimprimir(o,soloFlechas){
@@ -175,14 +210,15 @@ function reimprimir(o,soloFlechas){
     toast("🖨️ "+(st.bultos?"Bultos "+desde+" a "+hasta:"")+(st.bultos&&st.flechas?" + ":"")+(st.flechas?st.flechas+" flechas":"")); });
 }
 function reemplazar(o){ ordenes=ordenes.map(x=>x.codigo===o.codigo?o:x); }
-const TEXTOS={Alistado:"¿Ya está alistado "+"{c}?",Embalado:"¿Ya está embalado {c}?",Despachado:"¿{c} ya salió del almacén?",Pendiente:"¿Volver {c} a Nuevos?",Alistadox:"¿Volver {c} a Alistados?"};
+const TEXTOS={Alistado:"¿Ya está alistado "+"{c}?",Embalado:"¿Ya está embalado {c}?",Listo:"¿{c} ya está listo para salir?",Despachado:"¿{c} ya salió del almacén?",Pendiente:"¿Volver {c} a Nuevos?",Alistadox:"¿Volver {c} a Alistados?"};
 async function estado(o,est,bultos,btn){
   const vuelta=(est==="Alistado"&&o.estado==="Embalado");
-  const r=await TLConfirm({titulo:(TEXTOS[vuelta?"Alistadox":est]||"¿Confirmas?").replace("{c}",o.codigo),texto:est==="Embalado"?bultos+" bulto"+(bultos>1?"s":""):"",si:"Sí",no:"No"});
+  const sin=est==="Embalado"&&sinEmb(o);
+  const r=await TLConfirm({titulo:(TEXTOS[vuelta?"Alistadox":(sin?"Listo":est)]||"¿Confirmas?").replace("{c}",o.codigo),texto:est==="Embalado"?(sin?bultos+" pieza"+(bultos>1?"s":"")+" · sin embalaje, no lleva etiquetas":bultos+" bulto"+(bultos>1?"s":"")):"",si:"Sí",no:"No"});
   if(!r.ok) return;
   if(btn) btn.disabled=true;
   try{ const j=await api({action:"estado",codigo:o.codigo,estado:est,bultos}); reemplazar(j.orden); recordar(); pintar();
-    toast({Alistado:"✓ "+o.codigo+" alistado",Embalado:"📦 "+o.codigo+" embalado"+(j.orden.c?" · ya puedes imprimir sus etiquetas":" · las etiquetas saldrán cuando el cliente envíe sus datos"),Despachado:"🚚 "+o.codigo+" despachado",Pendiente:o.codigo+" volvió a Nuevos"}[est]||est); }
+    toast({Alistado:"✓ "+o.codigo+" alistado",Embalado:sin?"✅ "+o.codigo+" listo para salir"+(j.orden.c?"":" · falta que el cliente envíe sus datos"):"📦 "+o.codigo+" embalado"+(j.orden.c?" · ya puedes imprimir sus etiquetas":" · las etiquetas saldrán cuando el cliente envíe sus datos"),Despachado:"🚚 "+o.codigo+" despachado",Pendiente:o.codigo+" volvió a Nuevos"}[est]||est); }
   catch(e){ if(btn) btn.disabled=false; toast(msg(e)); }
 }
 

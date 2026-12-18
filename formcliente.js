@@ -66,9 +66,8 @@
         campo("direccion", "Dirección", 'type="text" autocomplete="street-address" placeholder="Ej.: Av. Mariano Cornejo 2117, dpto. 301"') +
         campo("referencia", "Referencia (opcional)", 'type="text" placeholder="Ej.: frente al parque"') + '</div></div>' +
       '<div id="fc-prov" hidden>' + campo("ciudad", "Ciudad de destino (solo el nombre)", 'type="text" maxlength="40" placeholder="Ej.: Huancayo"') +
-        '<label class="f" for="fc-agencia-sel">Agencia de envío</label><select id="fc-agencia-sel" class="ag-sel"><option value="">Elige la agencia…</option>' +
-        AGENCIAS.map(a => '<option value="' + esc(a) + '">' + esc(a === "Otra" ? "Otra (escribir el nombre)" : a) + '</option>').join("") + '</select>' +
-        '<input id="fc-agencia-otra" type="text" maxlength="60" placeholder="Nombre de la agencia" hidden style="margin-top:8px"><div class="aviso" id="fc-ag-sug" hidden style="margin:8px 0 0"></div><div class="hint" id="fc-ag-dias"></div><div class="hint" data-err="agencia"></div>' +
+        '<label class="f" for="fc-agencia-q">Agencia de envío</label><div class="ag-buscar"><input id="fc-agencia-q" type="text" maxlength="60" autocomplete="off" placeholder="🔍 Escribe o elige la agencia"></div>' +
+        '<input id="fc-agencia-otra" type="hidden"><div class="aviso" id="fc-ag-sug" hidden style="margin:8px 0 0"></div><div class="hint" id="fc-ag-dias"></div><div class="hint" data-err="agencia"></div>' +
         '<div id="fc-entprov"><label class="f">¿Cómo recibe el pedido?</label>' + seg("entregaProv", ["Recojo en agencia", "Entrega a domicilio"], S.entregaProv) + '</div>' +
         '<div id="fc-recojo">' + campo("sede", "Sede o dirección de la agencia", 'type="text" placeholder="Ej.: Sede El Tambo, Av. Huancavelica 123"') + '</div>' +
         '<div id="fc-domprov" hidden>' + campo("pdistrito", "Distrito", 'type="text" maxlength="60" placeholder="Ej.: El Tambo"') +
@@ -120,8 +119,7 @@
       $("#fc-lima").hidden = S.destino !== "Lima";
       $("#fc-prov").hidden = S.destino !== "Provincia";
       $("#fc-delivery").hidden = S.entrega !== "Delivery";
-      $("#fc-agencia-sel").value = S.agencia;
-      $("#fc-agencia-otra").hidden = S.agencia !== "Otra";
+      if (document.activeElement !== $("#fc-agencia-q")) $("#fc-agencia-q").value = S.agencia === "Otra" ? $("#fc-agencia-otra").value : S.agencia;
       if (S.agencia !== "Otra") $("#fc-ag-sug").hidden = true;
       const ag = AGS.find(a => a.n === S.agencia);
       const permiteDom = S.agencia === "Otra" || !ag || ag.dom !== false;
@@ -138,25 +136,58 @@
       const k = sg.dataset.seg;
       sg.querySelectorAll("button").forEach(b => b.onclick = () => { S[k] = b.dataset.v; pintar(); disparar(); });
     });
-    $("#fc-agencia-sel").onchange = (e) => { S.agencia = e.target.value; const er = root.querySelector('[data-err="agencia"]'); if (er && S.agencia) er.textContent = ""; pintar(); disparar(); };
+    /* Agencia: se escribe y aparecen las que coinciden; si no está, queda como agencia nueva. */
+    let agBox = null;
+    const agCerrar = () => { if (agBox) { agBox.remove(); agBox = null; } };
+    function agElegir(nombre, nueva) {
+      const er = root.querySelector('[data-err="agencia"]'); if (er) { er.textContent = ""; er.classList.remove("bad"); }
+      if (nueva) { S.agencia = nombre ? "Otra" : ""; $("#fc-agencia-otra").value = nombre; }
+      else { S.agencia = nombre; $("#fc-agencia-otra").value = ""; }
+      $("#fc-agencia-q").value = nombre; agCerrar(); pintar(); revisarAgencia(); disparar();
+    }
+    function agLista() {
+      const inp = $("#fc-agencia-q"), q = sinT(inp.value), pal = q.split(/\s+/).filter(Boolean);
+      const res = AGS.filter(a => pal.every(p => sinT(a.n).split(/[\s\-·.]+/).some(w => w.indexOf(p) === 0) || sinT(a.n).indexOf(p) >= 0));
+      const exacta = AGS.some(a => sinT(a.n) === q);
+      agCerrar();
+      agBox = document.createElement("div"); agBox.className = "fc-sug ag-lista"; agBox.setAttribute("role", "listbox");
+      agBox.innerHTML = res.map((a, i) => '<button type="button" role="option" data-i="' + i + '"><b>' + esc(a.n) + '</b>' + (a.max ? '<small>Llega en ' + (a.min && a.min !== a.max ? a.min + " a " + a.max : a.max) + (a.max === 1 ? " día" : " días") + '</small>' : '') + '</button>').join("") +
+        (q && !exacta ? '<button type="button" data-nueva="1"><b>➕ Usar «' + esc(inp.value.trim()) + '»</b><small>Es una agencia que no está en la lista</small></button>' : '') +
+        (!res.length && !q ? '<div class="hint" style="padding:10px 12px">No hay agencias guardadas: escribe el nombre.</div>' : '');
+      agBox.querySelectorAll("button").forEach(b => b.onmousedown = ev => { ev.preventDefault();
+        if (b.dataset.nueva) agElegir(inp.value.trim(), true); else agElegir(res[+b.dataset.i].n, false); });
+      inp.insertAdjacentElement("afterend", agBox);
+    }
+    $("#fc-agencia-q").addEventListener("focus", agLista);
+    $("#fc-agencia-q").addEventListener("input", agLista);
+    $("#fc-agencia-q").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const b = agBox && agBox.querySelector("button"); if (b) b.dispatchEvent(new MouseEvent("mousedown")); } else if (e.key === "Escape") agCerrar(); });
+    $("#fc-agencia-q").addEventListener("blur", () => setTimeout(() => {
+      agCerrar();
+      const t = $("#fc-agencia-q").value.trim(), m = AGS.find(a => sinT(a.n) === sinT(t));
+      if (m) { if (S.agencia !== m.n) agElegir(m.n, false); }
+      else if (t !== (S.agencia === "Otra" ? $("#fc-agencia-otra").value : S.agencia)) agElegir(t, true);
+    }, 150));
     let agOk = "";                                   // nombre de agencia nueva confirmado por el usuario
     function revisarAgencia() {
       const box = $("#fc-ag-sug"), val = v("agencia-otra");
       const par = S.agencia === "Otra" && val && agOk !== val ? agenciaParecida(val, AGS) : null;
       if (!par) { box.hidden = true; return; }
       box.hidden = false;
-      box.innerHTML = "⚠️ Esta agencia ya está en la lista: <b>" + esc(par) + "</b>. Búscala arriba antes de agregar una nueva." +
+      box.innerHTML = "⚠️ ¿Es la misma que <b>" + esc(par) + "</b>? Ya está en la lista." +
         '<div class="filters" style="margin:8px 0 0"><button type="button" class="btn sun" data-ag="usar">Usar ' + esc(par) + '</button>' +
         '<button type="button" class="btn" data-ag="otra">No, es otra agencia</button></div>';
-      box.querySelector('[data-ag="usar"]').onclick = () => { S.agencia = par; $("#fc-agencia-otra").value = ""; box.hidden = true; pintar(); disparar(); };
+      box.querySelector('[data-ag="usar"]').onclick = () => { box.hidden = true; agElegir(par, false); };
       box.querySelector('[data-ag="otra"]').onclick = () => { agOk = val; box.hidden = true; const e = root.querySelector('[data-err="agencia"]'); if (e) { e.textContent = "Se agregará como agencia nueva."; e.classList.remove("bad"); } };
     }
     let ultimoBuscado = "";
-    async function autocompletar(doc) {
-      if (!op.buscarCliente || doc === ultimoBuscado) return;
-      ultimoBuscado = doc;
-      let c = null; try { c = await op.buscarCliente(doc); } catch (e) { return; }
-      if (!c) return;
+    async function autocompletar(doc, directo) {
+      let c = directo || null;
+      if (!c) {
+        if (!op.buscarCliente || doc === ultimoBuscado) return;
+        ultimoBuscado = doc;
+        try { c = await op.buscarCliente(doc); } catch (e) { return; }
+        if (!c) return;
+      }
       const f = S.comprobante === "Factura";
       const llenar = (id, val) => { const el = $("#fc-" + id); if (el && !el.value.trim() && val) el.value = val; };
       llenar(f ? "razon" : "nombre", c.nombre); llenar("tel", c.tel);
@@ -169,10 +200,40 @@
       if (h) { h.classList.remove("bad"); h.textContent = "✓ Cliente encontrado en la base: se completaron sus datos. Revísalos."; }
       disparar();
     }
+    /* Sugerencias mientras se escribe: busca en la base de clientes (solo en la app del vendedor). */
+    let sugBox = null, sugTimer = null;
+    function cerrarSug() { if (sugBox) { sugBox.remove(); sugBox = null; } }
+    function sugerir(inp) {
+      clearTimeout(sugTimer);
+      sugTimer = setTimeout(async () => {
+        const q = inp.value.trim(), esDoc = inp.id === "fc-dni" || inp.id === "fc-ruc", empresa = inp.id === "fc-ruc" || inp.id === "fc-razon";
+        if ((esDoc && q.length < 3) || (!esDoc && q.length < 3)) { cerrarSug(); return; }
+        const lista = await op.listaClientes();
+        const palabras = sinT(q).split(/\s+/).filter(Boolean);
+        const res = lista.filter(c => (empresa ? c[2].length === 11 : c[2].length !== 11) &&
+          (esDoc ? c[2].indexOf(q) === 0 : palabras.every(p => sinT(c[0]).indexOf(p) >= 0))).slice(0, 6);
+        cerrarSug();
+        if (!res.length || document.activeElement !== inp) return;
+        sugBox = document.createElement("div"); sugBox.className = "fc-sug"; sugBox.setAttribute("role", "listbox");
+        sugBox.innerHTML = res.map((c, i) => '<button type="button" role="option" data-i="' + i + '"><b>' + esc(c[0]) + '</b><small>' + esc((c[1] || (c[2].length === 11 ? "RUC" : "DNI")) + " " + c[2]) + (c[4] ? " · " + esc(c[4]) : "") + '</small></button>').join("");
+        sugBox.querySelectorAll("button").forEach(b => b.onmousedown = (ev) => {
+          ev.preventDefault();
+          const c = res[+b.dataset.i];
+          const docId = empresa ? "ruc" : "dni", nomId = empresa ? "razon" : "nombre";
+          $("#fc-" + docId).value = c[2]; $("#fc-" + nomId).value = c[0];
+          ultimoBuscado = c[2]; cerrarSug();
+          autocompletar(c[2], { nombre: c[0], tipoDoc: c[1], doc: c[2], tel: c[3], ciudad: c[4], distrito: c[5], direccion: c[6] });
+        });
+        inp.insertAdjacentElement("afterend", sugBox);
+      }, 150);
+    }
+    root.addEventListener("focusout", e => { if (e.target.id && /^fc-(dni|ruc|nombre|razon)$/.test(e.target.id)) setTimeout(cerrarSug, 120); });
+    root.addEventListener("focusin", e => { if (op.listaClientes && /^fc-(dni|ruc|nombre|razon)$/.test(e.target.id || "")) op.listaClientes(); });
     const sinT = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
     root.addEventListener("input", e => {
       if (["fc-dni", "fc-ruc", "fc-aten-dni"].includes(e.target.id)) e.target.value = e.target.value.replace(/\D/g, "");
       if (e.target.id === "fc-agencia-otra") revisarAgencia();
+      if (op.listaClientes && ["fc-dni", "fc-ruc", "fc-nombre", "fc-razon"].includes(e.target.id)) sugerir(e.target);
       if (e.target.id === "fc-dni" && e.target.value.length === 8) autocompletar(e.target.value);
       if (e.target.id === "fc-ruc" && e.target.value.length === 11) autocompletar(e.target.value);
       const er = root.querySelector('[data-err="' + e.target.id.replace("fc-", "") + '"]'); if (er) { er.textContent = ""; er.classList.remove("bad"); }

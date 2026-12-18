@@ -7,6 +7,8 @@ const pad = n => String(n).padStart(2,"0");
 const ESTADOS = ["Pendiente","Alistado","Embalado","Despachado"];
 const PAGOS = ["Cancelado","Crédito","Adelanto 50% · saldo en agencia","Adelanto · saldo antes de despachar","Contraentrega","Pendiente"];
 const pagoTxt = o => o.pago==="Crédito" ? "Crédito a "+(o.creditoDias||"?")+" días" : o.pago;
+const horarioTxt = o => [o.fechaEntrega?o.fechaEntrega.split("-").reverse().join("/"):"", o.horario||""].filter(Boolean).join(" · ");
+const netos = o => { const n=o.productos.map(x=>Object.assign({},x)); (o.ajustes||[]).forEach(a=>a.items.forEach(it=>{ if(n[it.i]) n[it.i].q=Math.max(0,n[it.i].q-it.q); })); return n; };
 const diasCredito = () => { const n=parseInt(($("#credito-dias")||{}).value,10); return n>0&&n<=180?n:0; };
 const PAGO_BLOQUEA = ["Pendiente","Adelanto · saldo antes de despachar"];
 const bloqueaSalida = o => PAGO_BLOQUEA.includes(o.pago);
@@ -25,7 +27,9 @@ let ordenes = LS.get("tl_ordenes2",[]);
 let catalogo = (LS.get("tl_catalogo",null)||CAT_BASE).concat(LS.get(EXTRA_KEY,[]));
 let catSel = "";
 let agencias = LS.get("tl_agencias",[]);
-const opForm = (sinVenta, drop) => ({ agencias, sinVenta: !!sinVenta, dropship: !!drop, buscarCliente: async doc => { const r=await fetch(TL.API_URL+"?action=buscarCliente&pin="+encodeURIComponent(PIN)+"&doc="+doc); const j=await r.json(); return j.ok?j.cliente:null; } });
+let clientesProm=null;
+const listaClientes = () => (clientesProm = clientesProm || fetch(TL.API_URL+"?action=listaClientes&pin="+encodeURIComponent(PIN)).then(r=>r.json()).then(j=>j.ok?j.data:[]).catch(()=>{ clientesProm=null; return []; }));
+const opForm = (sinVenta, drop) => ({ agencias, sinVenta: !!sinVenta, dropship: !!drop, listaClientes, buscarCliente: async doc => { const r=await fetch(TL.API_URL+"?action=buscarCliente&pin="+encodeURIComponent(PIN)+"&doc="+doc); const j=await r.json(); return j.ok?j.cliente:null; } });
 let nuevos = new Set(LS.get("tl_nuevos",[]));
 let estadosPrev = LS.get("tl_estados4",null);
 let formNueva = null, formDatos = null, ordenDatos = null;
@@ -43,7 +47,7 @@ function qrURL(o){ return new URL("./#o="+o.codigo, location.href).href; }
 function rol(...r){ return !!U && (U.roles||[U.rol]).some(x=>r.includes(x)); }
 const soloAlmacen = () => rol("almacen") && !rol("vendedor","admin");
 function claseEstado(e){ return {"Esperando cliente":"esperando","Pendiente":"pendiente","Alistado":"alistado","Embalado":"embalado","Despachado":"despachado","Anulada":"anulada"}[e]||""; }
-const ERRORES={pago:"Falta el pago: el pedido no puede salir hasta confirmarlo.",pagado:"El pedido ya está pagado.",permiso:"Tu usuario no tiene permiso para esto.",sin_datos:"Falta que el cliente complete sus datos.",anulada:"La orden está anulada.",despachado:"La orden ya salió: se gestiona como devolución.",solicitud:"Hay una solicitud de anulación o corrección pendiente.",ya_solicitada:"Ya hay una solicitud pendiente para esta orden.",motivo:"Escribe el motivo (al menos 10 caracteres).",propia:"No puedes aprobar tu propia solicitud. Debe hacerlo otro supervisor.",config:"Falta confirmar la configuración de las luminarias.",sin_solicitud:"La solicitud ya fue resuelta."};
+const ERRORES={motivo:"Explica qué pasó (al menos 10 letras).",estado:"Esta orden ya no está en un estado que permita este cambio.",pago:"Falta el pago: el pedido no puede salir hasta confirmarlo.",pagado:"El pedido ya está pagado.",permiso:"Tu usuario no tiene permiso para esto.",sin_datos:"Falta que el cliente complete sus datos.",anulada:"La orden está anulada.",despachado:"La orden ya salió: se gestiona como devolución.",solicitud:"Hay una solicitud de anulación o corrección pendiente.",ya_solicitada:"Ya hay una solicitud pendiente para esta orden.",motivo:"Escribe el motivo (al menos 10 caracteres).",propia:"No puedes aprobar tu propia solicitud. Debe hacerlo otro supervisor.",config:"Falta confirmar la configuración de las luminarias.",sin_solicitud:"La solicitud ya fue resuelta."};
 const msgError=e=>ERRORES[e.message]||"No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.";
 
 async function api(body){
@@ -104,7 +108,8 @@ function msgEnvios(o){
   if(d==="Provincia"){ const ciudad=c&&c.ciudad?" – "+c.ciudad:""; const ag=c&&c.agencia?c.agencia+(c.entrega==="Entrega a domicilio"?" · a domicilio":(c.sede?" ("+c.sede+")":"")):"Agencia por confirmar"; L.push("📍 Provincia"+ciudad+" · "+ag); }
   else if(d==="Lima"){ L.push("📍 Lima"+(c?(c.entrega==="Recojo en tienda"?" · Recojo en tienda":(c.distrito?" – "+c.distrito:"")):"")); }
   else L.push("📍 Destino por confirmar");
-  if(o.embalaje) L.push("🎁 "+o.embalaje);
+  if(o.embalaje) L.push("🎁 "+o.embalaje+(o.embalaje==="Sin embalaje"?" (no lleva etiquetas)":""));
+  if(horarioTxt(o)) L.push("🕒 *Entregar: "+horarioTxt(o)+"*");
   if(o.pago==="Contraentrega") L.push("💵 *CONTRAENTREGA*: cobrar al entregar");
   if(o.pago==="Crédito") L.push("💳 *Crédito a "+(o.creditoDias||"?")+" días*");
   if(bloqueaSalida(o)) L.push("⛔ *No sale hasta confirmar el pago* (se puede alistar y embalar)");
@@ -230,7 +235,7 @@ function sync(){
   $("#missing").textContent=falta.length?"Falta: "+falta.join(", "):"";
   $("#enviar").disabled=!!falta.length; $("#enviar").textContent=corr?"Guardar corrección":"Crear orden";
 }
-function limpiarNueva(){ if($("#credito-dias")) $("#credito-dias").value=""; S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden");
+function limpiarNueva(){ if($("#credito-dias")) $("#credito-dias").value=""; ponerHorario("","");  S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden");
 seg($("#cfg-modo"),"cfgModo"); ["#oca-caso","#oca-modelo"].forEach(id=>{ if($(id)) $(id).value=""; }); if($("#oca-q")) $("#oca-q").value="1"; S.lineas=[]; S.pago="Cancelado"; S.embalaje="Automático"; S.destino=""; S.corrigiendo=null; $("#banner-corr").hidden=true;
   chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje"); seg($("#destino-nueva"),"destino");
   ["#obs","#tel-cliente","#buscar"].forEach(id=>$(id).value=""); cargarConfig(null); if(formNueva){ $("#form-nueva").innerHTML=""; formNueva=null; } renderLineas(); sync(); }
@@ -239,6 +244,11 @@ seg($("#tipo-orden"),"tipoOrden");
 seg($("#cfg-modo"),"cfgModo");
 seg($("#canal"),"canal");
 seg($("#comp-link"),"compLink");
+function ponerHorario(h,f){ if($("#horario")) $("#horario").value=h||""; if($("#fecha-entrega")) $("#fecha-entrega").value=f||""; marcarHorario(); }
+function marcarHorario(){ const v=($("#horario")||{}).value||""; document.querySelectorAll("#horario-rapido button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.h===v)); }
+document.querySelectorAll("#horario-rapido button").forEach(b=>b.onclick=()=>{ $("#horario").value=$("#horario").value===b.dataset.h?"":b.dataset.h; marcarHorario(); });
+if($("#horario")) $("#horario").addEventListener("input",marcarHorario);
+const leerHorario = () => ({ horario:(($("#horario")||{}).value||"").trim(), fechaEntrega:($("#fecha-entrega")||{}).value||"" });
 document.querySelectorAll("#credito-rapido button").forEach(b=>b.onclick=()=>{ $("#credito-dias").value=b.dataset.d; });
 let idPendiente=null;
 async function crearOrden(){
@@ -258,7 +268,7 @@ async function crearOrden(){
   const r=await TLConfirm({titulo:oca?"¿Crear la orden de cambio anticipado (OCA)?":"¿Crear la orden?",texto:S.lineas.reduce((a,l)=>a+l.q,0)+" productos · "+(yo?c.destino:S.destino)+(config?(config.fabrica?" · configuración de fábrica (no necesita configurar)":" · con configuración personalizada de drivers"):""),si:"Sí, crear"});
   if(!r.ok) return;
   idPendiente=idPendiente||idTemporal();
-  const orden={idc:idPendiente,productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,obs:$("#obs").value.trim(),
+  const orden={idc:idPendiente,productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,...leerHorario(),obs:$("#obs").value.trim(),
     telCliente:$("#tel-cliente").value.replace(/\D/g,""),embalajeModo:S.embalaje,destino:yo?c.destino:S.destino,c,config,
     tipoOrden:S.tipoOrden,canal:S.canal,compPrev:!yo&&S.tipoOrden!=="Cambio anticipado"?S.compLink:"",distribuidor:$("#distribuidor").value.trim(),caso:$("#oca-caso").value.trim().toUpperCase(),devolver:oca?{modelo:$("#oca-modelo").value.trim(),q:$("#oca-q").value}:null};
   const b=$("#enviar"); b.disabled=true; b.textContent="Creando…";
@@ -281,7 +291,7 @@ async function iniciarCorreccion(o){
     return {p:x.p,n:x.p,s:x.s||"",q:x.q,pu:x.pu||(cat&&cat.pv)||0,st:cat?cat.st:null,cfg:!!(cat&&cat.cfg),pastoral:past,tuboTipo:(x.tubo&&x.tubo.tipo)||(cat&&cat.tubo)||"",vaTubo:x.tubo?x.tubo.q>0:(past?null:null),tuboQ:x.tubo&&x.tubo.q?x.tubo.q:x.q,tuboPropio:!!(x.tubo&&x.tubo.q&&x.tubo.q!==x.q)};});
   if(o.config&&!S.lineas.some(l=>l.cfg)) S.lineas.forEach(l=>l.cfg=true);
   S.pago=o.pago||"Cancelado"; if($("#credito-dias")) $("#credito-dias").value=o.creditoDias||""; S.embalaje=o.embalajeModo||"Automático"; chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje");
-  $("#obs").value=o.obs||""; cargarConfig(o.config||null);
+  $("#obs").value=o.obs||""; ponerHorario(o.horario,o.fechaEntrega); cargarConfig(o.config||null);
   $("#corr-cod").textContent=o.codigo;
   $("#corr-nota").textContent=o.estado==="Pendiente"?"El almacén aún no la trabaja: el cambio se aplica al guardar.":"El almacén ya la trabajó: se enviará una solicitud a un supervisor.";
   $("#banner-corr").hidden=false; renderLineas(); sync(); tab("nueva");
@@ -296,7 +306,7 @@ async function guardarCorreccion(){
   if(!r.ok) return;
   if(S.lineas.some(l=>l.pastoral&&l.vaTubo===null)){ toast("Indica si los equipos Pastoral van con tubo"); return; }
   if(S.pago==="Crédito"&&!diasCredito()){ toast("Indica los días de crédito"); return; }
-  const cambios={productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,obs:$("#obs").value.trim(),embalajeModo:S.embalaje,config};
+  const cambios={productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,...leerHorario(),obs:$("#obs").value.trim(),embalajeModo:S.embalaje,config};
   try{ const j=await api({action:"corregir",codigo:S.corrigiendo,motivo:r.valor,cambios}); reemplazar(j.orden); estadosPrev&&(estadosPrev[j.orden.codigo]=firma(j.orden));
     toast(j.inmediata?"✅ Corrección aplicada":"📨 Solicitud enviada a un supervisor"); limpiarNueva(); tab("ordenes"); renderLista(); }
   catch(e){ toast(msgError(e)); }
@@ -390,7 +400,7 @@ function lugarCorto(o){ const c=o.c; if(!c) return (o.destinoPrev?o.destinoPrev+
 function renderLista(){
   const fe=$("#f-estado").value, q=$("#f-buscar").value.trim().toLowerCase();
   $("#pend").textContent=ordenes.filter(o=>o.estado!=="Despachado"&&o.estado!=="Anulada").length;
-  const porImp=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&!(o.t&&o.t.impreso)).length;
+  const porImp=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&o.embalaje!=="Sin embalaje"&&!(o.t&&o.t.impreso)).length;
   $("#pend-imp").textContent=porImp; $("#pend-imp").hidden=!porImp;
   const list=ordenes.filter(o=>{
     if(fe==="activas"){ if(o.estado==="Despachado"||o.estado==="Anulada") return false; }
@@ -409,12 +419,14 @@ function renderLista(){
     const c=o.c, idx=ESTADOS.indexOf(o.estado), impresa=!!(o.t&&o.t.impreso);
     let h='<div class="top"><b>'+esc(o.codigo)+'</b>'+(nuevos.has(o.codigo)?'<span class="nuevo-tag">DATOS NUEVOS</span>':'')+
       '<span>'+esc(c?c.nombre:"Cliente por confirmar")+' · '+esc(o.vendedor)+'</span></div>'+
-      '<div style="margin-top:6px"><span class="chip-e '+claseEstado(o.estado)+'">'+esc(o.estado)+'</span>'+(c?' <span class="chip-e">'+esc(c.comprobante)+'</span>':' <span class="chip-e esperando">Sin datos del cliente</span>')+(o.bultos?' <span class="chip-e">'+o.bultos+' bulto'+(o.bultos>1?'s':'')+'</span>':'')+
+      '<div style="margin-top:6px"><span class="chip-e '+claseEstado(o.estado)+'">'+esc(o.estado)+'</span>'+(c?' <span class="chip-e">'+esc(c.comprobante)+'</span>':' <span class="chip-e esperando">Sin datos del cliente</span>')+(o.bultos?' <span class="chip-e">'+o.bultos+(o.embalaje==="Sin embalaje"?' pieza':' bulto')+(o.bultos>1?'s':'')+'</span>':'')+
         (pendSol?' <span class="chip-e alerta">⏳ '+(o.sol.tipo==="anulacion"?"Anulación":"Corrección")+' por aprobar</span>':'')+
         (o.corregida?' <span class="chip-e aviso">Corregida: volver a alistar</span>':'')+
         (o.config&&!o.config.fabrica?' <span class="chip-e '+(o.config.hecho?'':'aviso')+'">⚙️ Configuración '+(o.config.hecho?'hecha':'pendiente')+'</span>':'')+
         (anulada&&o.devolverEstante?' <span class="chip-e alerta">Devolver al estante</span>':'')+
         (o.pago==="Crédito"?' <span class="chip-e">💳 Crédito '+(o.creditoDias||"?")+' días</span>':'')+
+        (horarioTxt(o)&&o.estado!=="Entregado"&&!anulada?' <span class="chip-e aviso">🕒 '+esc(horarioTxt(o))+'</span>':'')+
+        (o.ajustes||[]).map(a=>' <span class="chip-e '+(a.recibido?'':'alerta')+'">↩️ Regresó '+esc(a.items.map(x=>x.q+' × '+x.p).join(', '))+(a.recibido?' · ✓ en almacén':' · falta recibir en almacén')+(a.reemplazo?' · repone '+esc(a.reemplazo):'')+'</span>').join('')+
         (bloqueaSalida(o)&&!anulada&&o.estado!=="Despachado"&&o.estado!=="Entregado"?' <span class="chip-e alerta">⛔ No sale hasta confirmar el pago</span>':'')+
         (o.config&&o.config.fabrica?' <span class="chip-e">⚙️ Configuración de fábrica</span>':'')+
         (o.canal==="Dropshipping"?' <span class="chip-e tipo">🛒 Dropshipping · '+esc(o.distribuidor)+'</span>':'')+
@@ -427,7 +439,7 @@ function renderLista(){
         (o.clave&&!anulada?' <span class="chip-e clave">🔑 Clave agencia: '+esc(o.clave)+(claveRetenida(o)?' · 🔒 retenida':'')+'</span>':'')+'</div>'+
       '<div class="dest-l">'+esc(lugarCorto(o))+(o.embalaje?' · '+esc(o.embalaje):'')+'</div>'+
       (c&&c.atencion?'<div class="dest-l">Atención a: '+esc(c.atencion.nombre)+'</div>':'')+
-      '<div class="items">'+o.productos.map(x=>esc(TLprod(x,false))).join(", ")+'</div>';
+      '<div class="items">'+(o.ajustes&&o.ajustes.length?'<b>Se quedó con:</b> '+(netos(o).filter(x=>x.q>0).map(x=>esc(TLprod(x,false))).join(", ")||"nada"):o.productos.map(x=>esc(TLprod(x,false))).join(", "))+'</div>';
     if(pendSol) h+='<div class="sol-box">'+detalleSol(o)+'</div>';
     else if(o.sol&&o.sol.estado==="Rechazada"&&!anulada) h+='<div class="sol-box"><b>Solicitud rechazada por '+esc(o.sol.aprobadoPor)+'</b>'+esc(o.sol.comentario||"")+'</div>';
     if(rol("almacen","admin") && !anulada){
@@ -440,6 +452,8 @@ function renderLista(){
       h+='<button type="button" class="btn" data-a="corregir">Corregir pedido</button><button type="button" class="btn peligro" data-a="anular">Anular</button>';
     if(o.pago!=="Cancelado"&&o.pago!=="Sin cobro"&&!anulada&&(rol("admin","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn primary" data-a="saldo">💰 Pago completo'+(claveRetenida(o)?': enviar clave':'')+'</button>';
     if(rol("admin")&&(o.estado!=="Pendiente")) h+='<button type="button" class="btn" data-a="atras">↩️ '+(anulada?'Reactivar':'Retroceder')+'</button>';
+    if((o.estado==="Despachado"||o.estado==="Entregado")&&(rol("admin","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn" data-a="ajuste">↩️ No recibió todo / cambio en la entrega</button>';
+    if(!anulada&&o.estado!=="Entregado"&&(rol("admin","almacen","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn" data-a="horario">🕒 '+(horarioTxt(o)?'Cambiar horario':'Horario de entrega')+'</button>';
     if(o.config&&!o.config.fabrica) h+='<button type="button" class="btn" data-a="vercfg">⚙️ Ver configuración</button>';
     if(o.hist&&o.hist.length) h+='<button type="button" class="btn" data-a="hist">Historial</button>';
     if(c&&o.token&&rol("vendedor","admin")) h+='';
@@ -456,6 +470,8 @@ function renderLista(){
     on("vercfg",()=>verConfig(o));
     on("saldo",()=>liberarClave(o));
     on("atras",()=>retroceder(o));
+    on("ajuste",()=>registrarAjuste(o));
+    on("horario",()=>cambiarHorario(o));
     on("visto",()=>{visto(o.codigo);renderLista()});
     d.querySelectorAll(".states button").forEach(b=>b.onclick=()=>{
       if(b.dataset.s==="Embalado"){ d.querySelector(".bultos").hidden=false; d.querySelector(".bultos input").focus(); return; }
@@ -478,6 +494,40 @@ async function liberarClave(o){
     if(conClave){ const c=o.c||{}, tel=c.tel||o.telCliente||"";
       abrirWA("Hola"+(c.nombre?" "+c.nombre.split(" ")[0]:"")+", gracias por completar el pago de tu pedido *"+o.codigo+"* 🙌\n\nTu clave para recogerlo en *"+(c.agencia||"la agencia")+"*"+(c.sede?" ("+c.sede+")":"")+" es: *"+o.clave+"*\n\nLlévala junto con tu DNI.",tel); }
     toast("💰 Pago confirmado"+(conClave?" · clave enviada":"")); }
+  catch(e){ toast(msgError(e)); }
+}
+/* Cambio en la entrega: el cliente no se quedó con parte del pedido. Se registra qué regresa y por qué;
+   la orden queda con lo que realmente se quedó y el almacén confirma que los productos llegaron. */
+async function registrarAjuste(o){
+  const n=netos(o), cant=n.map(()=>0); let repone="";
+  const p=TLConfirm({titulo:"↩️ "+o.codigo+": productos que regresan",
+    html:'<p>Marca cuántos <b>no se quedó</b> el cliente. La orden se corrige y el almacén confirmará que llegaron.</p>'+
+      n.map((x,i)=>x.q>0?'<div class="ajuste-lin"><span>'+esc(TLprod(x,false))+'<br><small style="color:var(--muted)">Salieron '+x.q+'</small></span><input type="tel" inputmode="numeric" class="aj-q" data-i="'+i+'" data-max="'+x.q+'" value="0" aria-label="Cuántos regresan"></div>':'').join("")+
+      '<label class="tlc-l" for="aj-rep">Orden que repone los productos (opcional)</label><input id="aj-rep" class="tlc-sel" type="text" maxlength="20" placeholder="Ej.: OD-0091">',
+    campo:{label:"¿Qué pasó?",placeholder:"Ej.: el cliente quería la farola solar de 120 W y se envió la eléctrica. Se cambia en una nueva OD.",min:10},si:"Registrar",tono:"peligro"});
+  document.querySelectorAll(".tlc .aj-q").forEach(inp=>{ inp.onfocus=()=>inp.select(); inp.oninput=()=>{ inp.value=inp.value.replace(/\D/g,""); const v=Math.min(+inp.dataset.max,parseInt(inp.value,10)||0); if(+inp.value>v) inp.value=v; cant[+inp.dataset.i]=v; }; });
+  const rp=document.querySelector(".tlc #aj-rep"); if(rp) rp.oninput=()=>{ repone=rp.value.trim(); };
+  const r=await p; if(!r.ok) return;
+  const items=cant.map((q,i)=>({i,q})).filter(x=>x.q>0);
+  if(!items.length){ toast("Indica al menos un producto que regresa"); return; }
+  let j; try{ j=await api({action:"ajusteEntrega",codigo:o.codigo,items,motivo:r.valor,reemplazo:repone}); reemplazar(j.orden); renderLista(); }
+  catch(e){ toast(msgError(e)); return; }
+  const nn=netos(j.orden), tot=nn.reduce((a,x)=>a+(x.pu||0)*x.q,0);
+  const aviso=["↩️ *"+o.codigo+"* · cambio en la entrega","Regresan al almacén: "+items.map(x=>x.q+" × "+n[x.i].p+(n[x.i].s?" ("+n[x.i].s+")":"")).join(", "),"Motivo: "+r.valor,
+    "Se quedó con: "+(nn.filter(x=>x.q>0).map(x=>x.q+" × "+x.p).join(", ")||"nada")+(tot?" · *Nuevo total: S/ "+tot.toFixed(2)+"*":""),(repone?"Se repone con: *"+repone.toUpperCase()+"*":""),
+    (o.comprobante?"🧾 Comprobante "+o.comprobante.numero+": revisar nota de crédito.":"")].filter(Boolean).join("\n");
+  const g=await TLConfirm({titulo:"✓ Cambio registrado",texto:"Avisa a Comprobantes y al almacén. El almacén confirmará cuando lleguen los productos.",si:"📋 Copiar aviso",no:"Cerrar"});
+  if(g.ok){ await copiar(aviso); toast("📋 Aviso copiado: pégalo en el grupo"); }
+}
+async function cambiarHorario(o){
+  let fecha=o.fechaEntrega||"";
+  const p=TLConfirm({titulo:"🕒 Horario de entrega · "+o.codigo,
+    html:'<label class="tlc-l" for="hr-f">Fecha (opcional)</label><input id="hr-f" class="tlc-sel" type="date" value="'+esc(fecha)+'">',
+    campo:{label:"Hora o indicación",placeholder:"Ej.: mañana temprano · de 9 a 12 · coordinar antes",opcional:true},si:"Guardar"});
+  const f=document.querySelector(".tlc #hr-f"); if(f) f.onchange=()=>{ fecha=f.value; };
+  const t=document.querySelector(".tlc #tlc-c"); if(t) t.value=o.horario||"";
+  const r=await p; if(!r.ok) return;
+  try{ const j=await api({action:"horario",codigo:o.codigo,horario:r.valor,fechaEntrega:fecha}); reemplazar(j.orden); renderLista(); toast("🕒 Horario guardado"); }
   catch(e){ toast(msgError(e)); }
 }
 async function retroceder(o){
@@ -514,7 +564,7 @@ $("#actualizar").onclick=()=>cargar();
 function imprimir(lista){ TLEtiq.imprimir(lista); }
 function renderImprimir(){
   const el=$("#lista-imp"); if(!el) return;
-  const emb=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&!(o.t&&o.t.impreso));
+  const emb=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&o.embalaje!=="Sin embalaje"&&!(o.t&&o.t.impreso));
   const pend=emb.filter(o=>o.c), esperan=emb.filter(o=>!o.c);
   const hechas=ordenes.filter(o=>o.bultos&&o.t&&o.t.impreso).slice(0,10);
   $("#imp-todas").hidden=pend.length<2; $("#imp-todas").textContent="Imprimir todas ("+pend.reduce((s,o)=>s+o.bultos,0)+" etiquetas)";
@@ -529,7 +579,7 @@ function renderImprimir(){
   esperan.forEach(o=>el.appendChild(fila(o,"espera")));
   const el2=$("#lista-imp-hechas"); el2.innerHTML=""; $("#titulo-hechas").hidden=!hechas.length; hechas.forEach(o=>el2.appendChild(fila(o,"re")));
 }
-$("#imp-todas").onclick=async()=>{ const pend=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&o.c&&!(o.t&&o.t.impreso)); imprimir(pend);
+$("#imp-todas").onclick=async()=>{ const pend=ordenes.filter(o=>o.estado==="Embalado"&&o.bultos&&o.c&&o.embalaje!=="Sin embalaje"&&!(o.t&&o.t.impreso)); imprimir(pend);
   for(const o of pend){ try{const j=await api({action:"impreso",codigo:o.codigo});reemplazar(j.orden)}catch(e){} } renderImprimir(); renderLista(); };
 $("#imp-prueba").onclick=()=>imprimir([{codigo:"OD-0000",fecha:"01/01/2026 00:00",bultos:1,embalaje:"Con embalaje",
   c:{comprobante:"Factura",nombre:"Empresa de prueba SAC",tipoDoc:"RUC",doc:"20601457785",tel:"999999999",destino:"Provincia",ciudad:"Huancayo",agencia:"Shalom",sede:"Sede El Tambo",atencion:{nombre:"Persona de prueba",doc:"12345678",tel:"999999999"}}}]);

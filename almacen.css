@@ -85,3 +85,5 @@ body.alm{font-size:18px;background:var(--paper)}
 .alm-aviso,.pedido .obs,.cfg-box{color:#3D2E00}
 .cfg-box.hecho{color:#14532D}
 .alm-aviso a{color:#14507E;font-weight:700}
+.obs.hor{background:#FFF4D6;border-color:#E8C66A;color:#5A3D00}
+.aviso-sin{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:#E4F1FB;color:#14507E;font-size:1rem}

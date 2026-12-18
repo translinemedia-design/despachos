@@ -279,3 +279,18 @@ input:focus-visible,textarea:focus-visible,button:focus-visible,select:focus-vis
 #credito-rapido{display:inline-flex;gap:6px}
 #credito-rapido .btn{min-width:48px;padding:8px 10px}
 .ag-sel{width:100%;min-height:48px;font:inherit;font-size:1rem;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--surface);color:var(--ink)}
+.fc-sug{margin-top:4px;border:1.5px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.12)}
+.fc-sug button{display:block;width:100%;text-align:left;font:inherit;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 12px;color:var(--ink);cursor:pointer}
+.fc-sug button:last-child{border-bottom:0}
+.fc-sug button:hover,.fc-sug button:focus{background:var(--chip)}
+.fc-sug b{display:block;font-size:.95rem}
+.fc-sug small{color:var(--muted);font-size:.8rem}
+.ag-lista{max-height:280px;overflow-y:auto}
+.horario-box .chips-h{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+.horario-box .chips-h button{font:inherit;font-size:.9rem;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:7px 12px;cursor:pointer}
+.horario-box .chips-h button[aria-pressed="true"]{background:var(--brand,#1E5E9E);border-color:var(--brand,#1E5E9E);color:#fff}
+.horario-box .row2{display:grid;grid-template-columns:1fr 1.4fr;gap:8px}
+.chip-hor{background:#FFF4D6!important;color:#6B4A00!important}
+.ajuste-lin{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.ajuste-lin span{flex:1}
+.ajuste-lin input{width:64px;text-align:center}

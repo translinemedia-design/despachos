@@ -126,7 +126,13 @@
       <button type="button" data-v="Con embalaje">Con</button>
       <button type="button" data-v="Sin embalaje">Sin</button>
     </div>
-    <div class="hint">Automático: provincia con embalaje, Lima sin embalaje.</div>
+    <div class="hint">Automático: provincia con embalaje, Lima sin embalaje. <b>Sin embalaje</b> no lleva etiquetas: sale tal cual.</div>
+    <div class="horario-box">
+      <label class="f">¿Cuándo entregar? <span style="font-weight:400;color:var(--muted)">(opcional)</span></label>
+      <div class="chips-h" id="horario-rapido"><button type="button" data-h="Mañana temprano">Mañana temprano</button><button type="button" data-h="En la mañana">En la mañana</button><button type="button" data-h="Al mediodía">Al mediodía</button><button type="button" data-h="En la tarde">En la tarde</button><button type="button" data-h="Coordinar antes con el cliente">Coordinar antes</button></div>
+      <div class="row2"><input type="date" id="fecha-entrega" aria-label="Fecha de entrega"><input type="text" id="horario" maxlength="80" placeholder="Hora o rango. Ej.: de 9 a 12"></div>
+      <div class="hint">Se muestra en Alistar pedidos, en la hoja de ruta y en el mensaje a Envíos.</div>
+    </div>
     <label class="f" for="obs">Observaciones</label>
     <textarea id="obs" placeholder="Ej.: entregar antes de las 4 p. m., frágil…"></textarea>
   </fieldset>
