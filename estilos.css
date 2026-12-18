@@ -273,3 +273,9 @@ input:focus-visible,textarea:focus-visible,button:focus-visible,select:focus-vis
 .clave-box{background:#F1F6FB;color:#0F3456}
 .clave-box b{color:#0F3456}
 @media (prefers-color-scheme:dark){ .nota{color:#B9C6D6} .hint{color:#B9C6D6} }
+.credito-box{margin-top:10px}
+.credito-fila{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.credito-fila input{width:90px;text-align:center}
+#credito-rapido{display:inline-flex;gap:6px}
+#credito-rapido .btn{min-width:48px;padding:8px 10px}
+.ag-sel{width:100%;min-height:48px;font:inherit;font-size:1rem;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;background:var(--surface);color:var(--ink)}

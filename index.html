@@ -112,6 +112,14 @@
     <legend>Pago y embalaje</legend>
     <div class="chips" id="pago"></div>
     <p class="nota" id="pago-oca" hidden style="margin-top:0">Cambio anticipado: sin cobro.</p>
+    <div id="box-credito" hidden class="credito-box">
+      <label class="f" for="credito-dias">Días de crédito</label>
+      <div class="credito-fila">
+        <input type="tel" inputmode="numeric" id="credito-dias" maxlength="3" placeholder="Ej.: 3">
+        <span id="credito-rapido"><button type="button" class="btn" data-d="3">3</button><button type="button" class="btn" data-d="7">7</button><button type="button" class="btn" data-d="15">15</button><button type="button" class="btn" data-d="30">30</button></span>
+      </div>
+      <p class="nota" style="margin-top:6px">El pedido sale sin esperar el pago. Cuando el cliente pague, toca «💰 Pago completo» en la orden.</p>
+    </div>
     <label class="f">Embalaje</label>
     <div class="seg" id="embalaje">
       <button type="button" data-v="Automático">Automático</button>

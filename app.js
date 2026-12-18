@@ -5,7 +5,9 @@ const LS = { get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 const esc = s => String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pad = n => String(n).padStart(2,"0");
 const ESTADOS = ["Pendiente","Alistado","Embalado","Despachado"];
-const PAGOS = ["Cancelado","Adelanto 50% · saldo en agencia","Adelanto · saldo antes de despachar","Contraentrega","Pendiente"];
+const PAGOS = ["Cancelado","Crédito","Adelanto 50% · saldo en agencia","Adelanto · saldo antes de despachar","Contraentrega","Pendiente"];
+const pagoTxt = o => o.pago==="Crédito" ? "Crédito a "+(o.creditoDias||"?")+" días" : o.pago;
+const diasCredito = () => { const n=parseInt(($("#credito-dias")||{}).value,10); return n>0&&n<=180?n:0; };
 const PAGO_BLOQUEA = ["Pendiente","Adelanto · saldo antes de despachar"];
 const bloqueaSalida = o => PAGO_BLOQUEA.includes(o.pago);
 const EXTRA_KEY = "tl_extra";
@@ -104,12 +106,14 @@ function msgEnvios(o){
   else L.push("📍 Destino por confirmar");
   if(o.embalaje) L.push("🎁 "+o.embalaje);
   if(o.pago==="Contraentrega") L.push("💵 *CONTRAENTREGA*: cobrar al entregar");
+  if(o.pago==="Crédito") L.push("💳 *Crédito a "+(o.creditoDias||"?")+" días*");
   if(bloqueaSalida(o)) L.push("⛔ *No sale hasta confirmar el pago* (se puede alistar y embalar)");
   L.push("");
   const total=o.productos.reduce((a,x)=>a+(+x.q||0),0);
   L.push("🛒 *"+total+" producto"+(total===1?"":"s")+":*");
   o.productos.forEach(x=>L.push("• "+TLprod(x)));
-  if(o.config){ L.push(""); L.push("⚙️ *Requiere configuración de drivers* · "+o.config.lugar+" · altura "+o.config.altura+" m"); }
+  if(o.config&&o.config.fabrica){ L.push(""); L.push("⚙️ Configuración de fábrica: *no necesita configurar drivers*"); }
+  else if(o.config){ L.push(""); L.push("⚙️ *Requiere configuración de drivers* · "+(o.config.lugar||"")+" · altura "+(o.config.altura||"—")+" m"); }
   if(o.obs){ L.push(""); L.push("📝 "+o.obs); }
   return L.join("\n");
 }
@@ -135,7 +139,7 @@ function msgComprobantes(o){
   o.productos.forEach(x=>L.push("• "+TLprod(x)+(x.pu?" · S/ "+x.pu.toFixed(2)+" c/u = *S/ "+(x.pu*x.q).toFixed(2)+"*":"")));
   const tot=o.productos.reduce((a,x)=>a+(x.pu||0)*x.q,0);
   if(tot) L.push("💵 *Total: S/ "+tot.toFixed(2)+"* (precios con IGV)");
-  L.push(""); L.push("💰 *Pago:* "+o.pago); if(o.obs) L.push("📝 *Obs.:* "+o.obs);
+  L.push(""); L.push("💰 *Pago:* "+pagoTxt(o)); if(o.obs) L.push("📝 *Obs.:* "+o.obs);
   return L.join("\n");
 }
 /* ---------- catálogo ---------- */
@@ -218,6 +222,7 @@ function sync(){
   const oca=S.tipoOrden==="Cambio anticipado", drop=!oca&&S.canal==="Dropshipping";
   $("#box-canal").hidden=oca||corr; $("#box-comp-link").hidden=oca; $("#box-drop").hidden=!drop;
   $("#box-oca").hidden=!oca||corr; $("#pago").hidden=oca; $("#pago-oca").hidden=!oca;
+  $("#box-credito").hidden=oca||S.pago!=="Crédito";
   const modoForm=oca+"|"+drop;
   if(formNueva&&formNueva._modo!==modoForm){ $("#form-nueva").innerHTML=""; formNueva=null; }
   if(yo&&!corr&&!formNueva){ formNueva=FormCliente($("#form-nueva"),S.destino?{destino:S.destino}:null,opForm(oca,drop)); formNueva._modo=modoForm; }
@@ -225,7 +230,7 @@ function sync(){
   $("#missing").textContent=falta.length?"Falta: "+falta.join(", "):"";
   $("#enviar").disabled=!!falta.length; $("#enviar").textContent=corr?"Guardar corrección":"Crear orden";
 }
-function limpiarNueva(){ S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden");
+function limpiarNueva(){ if($("#credito-dias")) $("#credito-dias").value=""; S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden");
 seg($("#cfg-modo"),"cfgModo"); ["#oca-caso","#oca-modelo"].forEach(id=>{ if($(id)) $(id).value=""; }); if($("#oca-q")) $("#oca-q").value="1"; S.lineas=[]; S.pago="Cancelado"; S.embalaje="Automático"; S.destino=""; S.corrigiendo=null; $("#banner-corr").hidden=true;
   chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje"); seg($("#destino-nueva"),"destino");
   ["#obs","#tel-cliente","#buscar"].forEach(id=>$(id).value=""); cargarConfig(null); if(formNueva){ $("#form-nueva").innerHTML=""; formNueva=null; } renderLineas(); sync(); }
@@ -234,11 +239,13 @@ seg($("#tipo-orden"),"tipoOrden");
 seg($("#cfg-modo"),"cfgModo");
 seg($("#canal"),"canal");
 seg($("#comp-link"),"compLink");
+document.querySelectorAll("#credito-rapido button").forEach(b=>b.onclick=()=>{ $("#credito-dias").value=b.dataset.d; });
 let idPendiente=null;
 async function crearOrden(){
   if(S.corrigiendo) return guardarCorreccion();
   if(!S.lineas.length){ toast("Agrega al menos un producto"); return; }
   if(S.lineas.some(l=>l.pastoral&&l.vaTubo===null)){ toast("Indica si los equipos Pastoral van con tubo"); $("#lineas").scrollIntoView({block:"center",behavior:"smooth"}); return; }
+  if(S.tipoOrden!=="Cambio anticipado"&&S.pago==="Crédito"&&!diasCredito()){ toast("Indica los días de crédito"); $("#credito-dias").focus(); return; }
   if(S.tipoOrden!=="Cambio anticipado"&&S.lineas.some(l=>!(l.pu>0))){ toast("Falta el precio de venta de algún producto"); $("#lineas").scrollIntoView({block:"center",behavior:"smooth"}); return; }
   if(S.tipoOrden!=="Cambio anticipado"&&S.canal==="Dropshipping"&&!$("#distribuidor").value.trim()){ toast("Escribe el nombre del distribuidor"); $("#distribuidor").focus(); return; }
   const yo=S.quien==="Los lleno yo"; let c=null;
@@ -248,10 +255,10 @@ async function crearOrden(){
   const oca=S.tipoOrden==="Cambio anticipado";
   if(oca&&!$("#oca-modelo").value.trim()){ toast("Indica qué equipo con falla devolverá el cliente"); $("#oca-modelo").focus(); return; }
   if(oca&&$("#oca-caso").value.trim()&&!/^GAR-\d{4,}$/i.test($("#oca-caso").value.trim())){ toast("El caso debe tener el formato GAR-0023"); $("#oca-caso").focus(); return; }
-  const r=await TLConfirm({titulo:oca?"¿Crear la orden de cambio anticipado (OCA)?":"¿Crear la orden?",texto:S.lineas.reduce((a,l)=>a+l.q,0)+" productos · "+(yo?c.destino:S.destino)+(config?" · con configuración de drivers":""),si:"Sí, crear"});
+  const r=await TLConfirm({titulo:oca?"¿Crear la orden de cambio anticipado (OCA)?":"¿Crear la orden?",texto:S.lineas.reduce((a,l)=>a+l.q,0)+" productos · "+(yo?c.destino:S.destino)+(config?(config.fabrica?" · configuración de fábrica (no necesita configurar)":" · con configuración personalizada de drivers"):""),si:"Sí, crear"});
   if(!r.ok) return;
   idPendiente=idPendiente||idTemporal();
-  const orden={idc:idPendiente,productos:S.lineas.map(lineaOrden),pago:S.pago,obs:$("#obs").value.trim(),
+  const orden={idc:idPendiente,productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,obs:$("#obs").value.trim(),
     telCliente:$("#tel-cliente").value.replace(/\D/g,""),embalajeModo:S.embalaje,destino:yo?c.destino:S.destino,c,config,
     tipoOrden:S.tipoOrden,canal:S.canal,compPrev:!yo&&S.tipoOrden!=="Cambio anticipado"?S.compLink:"",distribuidor:$("#distribuidor").value.trim(),caso:$("#oca-caso").value.trim().toUpperCase(),devolver:oca?{modelo:$("#oca-modelo").value.trim(),q:$("#oca-q").value}:null};
   const b=$("#enviar"); b.disabled=true; b.textContent="Creando…";
@@ -273,7 +280,7 @@ async function iniciarCorreccion(o){
   S.lineas=o.productos.map(x=>{const cat=catalogo.find(p=>p.n===x.p&&(p.s||"")===(x.s||"")); const past=!!(cat&&cat.pastoral)||!!x.tubo;
     return {p:x.p,n:x.p,s:x.s||"",q:x.q,pu:x.pu||(cat&&cat.pv)||0,st:cat?cat.st:null,cfg:!!(cat&&cat.cfg),pastoral:past,tuboTipo:(x.tubo&&x.tubo.tipo)||(cat&&cat.tubo)||"",vaTubo:x.tubo?x.tubo.q>0:(past?null:null),tuboQ:x.tubo&&x.tubo.q?x.tubo.q:x.q,tuboPropio:!!(x.tubo&&x.tubo.q&&x.tubo.q!==x.q)};});
   if(o.config&&!S.lineas.some(l=>l.cfg)) S.lineas.forEach(l=>l.cfg=true);
-  S.pago=o.pago||"Cancelado"; S.embalaje=o.embalajeModo||"Automático"; chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje");
+  S.pago=o.pago||"Cancelado"; if($("#credito-dias")) $("#credito-dias").value=o.creditoDias||""; S.embalaje=o.embalajeModo||"Automático"; chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje");
   $("#obs").value=o.obs||""; cargarConfig(o.config||null);
   $("#corr-cod").textContent=o.codigo;
   $("#corr-nota").textContent=o.estado==="Pendiente"?"El almacén aún no la trabaja: el cambio se aplica al guardar.":"El almacén ya la trabajó: se enviará una solicitud a un supervisor.";
@@ -288,7 +295,8 @@ async function guardarCorreccion(){
     campo:{label:"¿Qué cambió y por qué?",placeholder:"Ej.: el cliente pidió 2 reflectores en lugar de 1",min:10},si:inmediata?"Guardar corrección":"Enviar solicitud"});
   if(!r.ok) return;
   if(S.lineas.some(l=>l.pastoral&&l.vaTubo===null)){ toast("Indica si los equipos Pastoral van con tubo"); return; }
-  const cambios={productos:S.lineas.map(lineaOrden),pago:S.pago,obs:$("#obs").value.trim(),embalajeModo:S.embalaje,config};
+  if(S.pago==="Crédito"&&!diasCredito()){ toast("Indica los días de crédito"); return; }
+  const cambios={productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,obs:$("#obs").value.trim(),embalajeModo:S.embalaje,config};
   try{ const j=await api({action:"corregir",codigo:S.corrigiendo,motivo:r.valor,cambios}); reemplazar(j.orden); estadosPrev&&(estadosPrev[j.orden.codigo]=firma(j.orden));
     toast(j.inmediata?"✅ Corrección aplicada":"📨 Solicitud enviada a un supervisor"); limpiarNueva(); tab("ordenes"); renderLista(); }
   catch(e){ toast(msgError(e)); }
@@ -406,6 +414,7 @@ function renderLista(){
         (o.corregida?' <span class="chip-e aviso">Corregida: volver a alistar</span>':'')+
         (o.config&&!o.config.fabrica?' <span class="chip-e '+(o.config.hecho?'':'aviso')+'">⚙️ Configuración '+(o.config.hecho?'hecha':'pendiente')+'</span>':'')+
         (anulada&&o.devolverEstante?' <span class="chip-e alerta">Devolver al estante</span>':'')+
+        (o.pago==="Crédito"?' <span class="chip-e">💳 Crédito '+(o.creditoDias||"?")+' días</span>':'')+
         (bloqueaSalida(o)&&!anulada&&o.estado!=="Despachado"&&o.estado!=="Entregado"?' <span class="chip-e alerta">⛔ No sale hasta confirmar el pago</span>':'')+
         (o.config&&o.config.fabrica?' <span class="chip-e">⚙️ Configuración de fábrica</span>':'')+
         (o.canal==="Dropshipping"?' <span class="chip-e tipo">🛒 Dropshipping · '+esc(o.distribuidor)+'</span>':'')+
@@ -459,7 +468,7 @@ function renderLista(){
     el.appendChild(d);
   });
 }
-const claveRetenida=o=>!!o.clave&&o.pago!=="Cancelado"&&o.pago!=="Sin cobro"&&!(o.tipo&&o.tipo!=="OD")&&!o.claveLiberada;
+const claveRetenida=o=>!!o.clave&&o.pago!=="Cancelado"&&o.pago!=="Crédito"&&o.pago!=="Sin cobro"&&!(o.tipo&&o.tipo!=="OD")&&!o.claveLiberada;
 function diasDesde(o){ const s=String((o.t&&o.t.Despachado)||"").split(" ")[0].split("/"); if(s.length!==3) return null; return Math.floor((Date.now()-new Date(+s[2],+s[1]-1,+s[0]).getTime())/86400000); }
 async function liberarClave(o){
   const conClave=claveRetenida(o);

@@ -49,7 +49,7 @@
     const AGS = (op.agencias && op.agencias.length ? op.agencias : AGENCIAS_BASE);
     const AGENCIAS = AGS.map(a => a.n).concat(["Otra"]);
     const sinVenta = !!op.sinVenta, drop = !!op.dropship, fijo = ["Boleta", "Factura", "Ticket"].indexOf(op.comprobanteFijo) >= 0 ? op.comprobanteFijo : "";
-    const S = { comprobante: sinVenta ? "Sin venta" : (fijo || "Boleta"), destino: "Lima", entrega: "Delivery", entregaProv: "Recojo en agencia", agencia: AGENCIAS[0], aten: true };
+    const S = { comprobante: sinVenta ? "Sin venta" : (fijo || "Boleta"), destino: "Lima", entrega: "Delivery", entregaProv: "Recojo en agencia", agencia: "", aten: true };
     root.innerHTML =
       '<fieldset><legend>1. ' + (fijo === "Factura" ? "Datos de tu empresa" : (fijo || sinVenta ? "Tus datos" : "Comprobante de pago")) + '</legend>' + (sinVenta ? '<div class="aviso" style="margin:0 0 10px">🔁 Envío por cambio o garantía: no se emite comprobante de venta.</div>' : (fijo ? '' : seg("comprobante", ["Boleta", "Factura", "Ticket"], S.comprobante))) +
       '<div class="hint" id="fc-ticket-nota" hidden>Ticket de venta: el DNI es opcional, pero nos ayuda a registrarte como cliente.</div>' +
@@ -66,8 +66,8 @@
         campo("direccion", "Dirección", 'type="text" autocomplete="street-address" placeholder="Ej.: Av. Mariano Cornejo 2117, dpto. 301"') +
         campo("referencia", "Referencia (opcional)", 'type="text" placeholder="Ej.: frente al parque"') + '</div></div>' +
       '<div id="fc-prov" hidden>' + campo("ciudad", "Ciudad de destino (solo el nombre)", 'type="text" maxlength="40" placeholder="Ej.: Huancayo"') +
-        '<label class="f">Agencia de envío</label><div class="chips" id="fc-agencias">' +
-        AGENCIAS.map(a => '<button type="button" data-v="' + a + '" aria-pressed="' + (a === S.agencia) + '">' + a + '</button>').join("") + '</div>' +
+        '<label class="f" for="fc-agencia-sel">Agencia de envío</label><select id="fc-agencia-sel" class="ag-sel"><option value="">Elige la agencia…</option>' +
+        AGENCIAS.map(a => '<option value="' + esc(a) + '">' + esc(a === "Otra" ? "Otra (escribir el nombre)" : a) + '</option>').join("") + '</select>' +
         '<input id="fc-agencia-otra" type="text" maxlength="60" placeholder="Nombre de la agencia" hidden style="margin-top:8px"><div class="aviso" id="fc-ag-sug" hidden style="margin:8px 0 0"></div><div class="hint" id="fc-ag-dias"></div><div class="hint" data-err="agencia"></div>' +
         '<div id="fc-entprov"><label class="f">¿Cómo recibe el pedido?</label>' + seg("entregaProv", ["Recojo en agencia", "Entrega a domicilio"], S.entregaProv) + '</div>' +
         '<div id="fc-recojo">' + campo("sede", "Sede o dirección de la agencia", 'type="text" placeholder="Ej.: Sede El Tambo, Av. Huancavelica 123"') + '</div>' +
@@ -120,7 +120,7 @@
       $("#fc-lima").hidden = S.destino !== "Lima";
       $("#fc-prov").hidden = S.destino !== "Provincia";
       $("#fc-delivery").hidden = S.entrega !== "Delivery";
-      $("#fc-agencias").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === S.agencia));
+      $("#fc-agencia-sel").value = S.agencia;
       $("#fc-agencia-otra").hidden = S.agencia !== "Otra";
       if (S.agencia !== "Otra") $("#fc-ag-sug").hidden = true;
       const ag = AGS.find(a => a.n === S.agencia);
@@ -138,7 +138,7 @@
       const k = sg.dataset.seg;
       sg.querySelectorAll("button").forEach(b => b.onclick = () => { S[k] = b.dataset.v; pintar(); disparar(); });
     });
-    $("#fc-agencias").querySelectorAll("button").forEach(b => b.onclick = () => { S.agencia = b.dataset.v; pintar(); disparar(); });
+    $("#fc-agencia-sel").onchange = (e) => { S.agencia = e.target.value; const er = root.querySelector('[data-err="agencia"]'); if (er && S.agencia) er.textContent = ""; pintar(); disparar(); };
     let agOk = "";                                   // nombre de agencia nueva confirmado por el usuario
     function revisarAgencia() {
       const box = $("#fc-ag-sug"), val = v("agencia-otra");
