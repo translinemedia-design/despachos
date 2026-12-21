@@ -294,3 +294,8 @@ input:focus-visible,textarea:focus-visible,button:focus-visible,select:focus-vis
 .ajuste-lin{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .ajuste-lin span{flex:1}
 .ajuste-lin input{width:64px;text-align:center}
+.muestra-box{margin-top:10px}
+.banner-muestras{display:block;width:100%;text-align:left;font:inherit;font-weight:600;margin:0 0 10px;padding:12px 14px;border-radius:12px;border:1.5px solid #8FB8E0;background:#E8F1FB;color:#14507E;cursor:pointer}
+.banner-muestras.venc{border-color:#E8A0A0;background:#FDECEC;color:#8A1F1F}
+.banner-dem{background:#E7F6EC!important;border-color:#8CCB9F!important}
+.sol-tit{margin:14px 0 8px;font-size:1rem}

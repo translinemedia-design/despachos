@@ -41,7 +41,7 @@ function pintarArmar(){
   l.forEach(o=>{ const d=document.createElement("label"); d.className="pedido sel"+(elegidas.has(o.codigo)?" elegido":"");
     const r=recibe(o);
     d.innerHTML='<input type="checkbox" '+(elegidas.has(o.codigo)?"checked":"")+'><div style="flex:1;min-width:0"><div class="cab"><span class="od">'+esc(o.codigo)+'</span><span class="quien">'+esc(o.vendedor)+'</span></div>'+
-      '<div class="dest">📍 '+esc(destino(o))+'</div><div class="quien" style="margin-top:4px">'+esc(r.n)+' · '+o.bultos+unidad(o)+'</div>'+(horarioTxt(o)?'<div class="chips"><span class="chip" style="background:#FFF4D6;color:#6B4A00">🕒 '+esc(horarioTxt(o))+'</span></div>':'')+
+      '<div class="dest">📍 '+esc(destino(o))+'</div><div class="quien" style="margin-top:4px">'+esc(r.n)+' · '+o.bultos+unidad(o)+'</div>'+(o.tipo==="OM"?'<div class="chips"><span class="chip" style="background:#E6DDFB;color:#3F2A86">🧪 Muestra (préstamo)</span></div>':'')+(horarioTxt(o)?'<div class="chips"><span class="chip" style="background:#FFF4D6;color:#6B4A00">🕒 '+esc(horarioTxt(o))+'</span></div>':'')+
       (o.pago==="Contraentrega"?'<div class="chips"><span class="chip cobrar">CONTRAENTREGA · COBRAR</span></div>':'')+'</div>';
     d.querySelector("input").onchange=e=>{ e.target.checked?elegidas.add(o.codigo):elegidas.delete(o.codigo); pintarArmar(); };
     el.appendChild(d); });
@@ -140,7 +140,7 @@ function imprimirHoja(h){
   const filas=os.map((o,i)=>{ const c=o.c||{}, r=recibe(o);
     const desc=o.productos.map(x=>esc(x.p)+(x.tubo&&x.tubo.q?' <b>+ '+x.tubo.q+' tubo'+(x.tubo.q>1?'s':'')+(x.tubo.tipo?' '+esc(x.tubo.tipo.toLowerCase())+(x.tubo.q>1?'s':''):'')+'</b>':'')).join("<br>"), cant=o.productos.map(x=>x.q).join("<br>");
     const transp=c.destino==="Provincia"?(c.entrega==="Entrega a domicilio"?"Agencia · domicilio":"Agencia"):(c.entrega==="Recojo en tienda"?"Recojo en tienda":"Delivery");
-    return '<tr class="'+(i%2?"par":"")+'"><td class="n">'+(i+1)+'</td><td><b>'+esc(o.codigo)+'</b> · '+o.bultos+unidad(o)+'<br>'+desc+(horarioTxt(o)?'<br><b>🕒 '+esc(horarioTxt(o))+'</b>':'')+(o.pago==="Contraentrega"?'<br><span class="cobrar">COBRAR CONTRAENTREGA</span>':'')+'</td><td style="text-align:center">'+cant+'</td>'+
+    return '<tr class="'+(i%2?"par":"")+'"><td class="n">'+(i+1)+'</td><td><b>'+esc(o.codigo)+'</b> · '+o.bultos+unidad(o)+(o.tipo==="OM"?' · <b>MUESTRA</b>':'')+'<br>'+desc+(horarioTxt(o)?'<br><b>🕒 '+esc(horarioTxt(o))+'</b>':'')+(o.pago==="Contraentrega"?'<br><span class="cobrar">COBRAR CONTRAENTREGA</span>':'')+'</td><td style="text-align:center">'+cant+'</td>'+
       '<td>'+(c.comprobante==="Factura"&&o.canal!=="Dropshipping"?esc(c.nombre||"")+(c.doc?'<br>'+esc(c.tipoDoc||"")+' '+esc(c.doc):''):(r.tipo==="Empresa"?esc(r.n)+'<br>RUC '+esc(r.d):'—'))+'</td>'+
       '<td><div class="at"><span>ID</span><span>'+esc(r.n||"")+'</span><span>DNI</span><span>'+esc(r.d||"")+'</span><span>CEL</span><span>'+esc(r.t||"")+'</span></div></td>'+
       '<td>'+esc(c.destino==="Provincia"?c.ciudad:"Lima"+(c.distrito?" – "+c.distrito:""))+(direccion(o)&&c.destino!=="Provincia"?'<br>'+esc(direccion(o)):"")+(c.destino==="Provincia"&&c.entrega==="Entrega a domicilio"?'<br>'+esc(direccion(o)):"")+'</td>'+

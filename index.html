@@ -37,12 +37,14 @@
 
 <main>
 <section class="view" id="v-nueva">
+  <div class="banner-corr banner-dem" id="banner-dem" hidden><b>💰 Venta de la muestra <span id="dem-cod"></span></b><span>Los productos ya están con el cliente: esta orden <b>no pasa por el almacén</b>. Elige el comprobante y revisa los precios.</span><button type="button" class="btn" id="dem-cancelar">Cancelar</button></div>
   <div class="banner-corr" id="banner-corr" hidden><b>✏️ Corrigiendo <span id="corr-cod"></span></b><span id="corr-nota"></span><button type="button" class="btn" id="corr-cancelar">Cancelar</button></div>
   <fieldset>
     <legend>Tipo de orden</legend>
     <div class="seg" id="tipo-orden">
       <button type="button" data-v="Venta">Venta</button>
       <button type="button" data-v="Cambio anticipado">🔁 Cambio anticipado</button>
+      <button type="button" data-v="Muestra">🧪 Muestra</button>
     </div>
     <div id="box-canal">
       <label class="f">Canal de venta</label>
@@ -57,6 +59,17 @@
         <datalist id="lista-distribuidores"></datalist>
       </div>
     </div>
+    <div id="box-muestra" hidden class="muestra-box">
+      <p class="nota">Préstamo: sale como una orden normal pero <b>no se factura</b> (solo guía de remisión). Queda en <b>🧪 Muestras afuera</b> hasta que se devuelva, se venda o se apruebe que se quede.</p>
+      <label class="f" for="m-dias">Plazo de devolución (días desde que sale)</label>
+      <div class="credito-fila"><input type="tel" inputmode="numeric" id="m-dias" maxlength="3" value="15"><span id="m-dias-rapido"><button type="button" class="btn" data-d="7">7</button><button type="button" class="btn" data-d="15">15</button><button type="button" class="btn" data-d="30">30</button></span></div>
+      <label class="f" for="m-motivo">Motivo</label>
+      <input type="text" id="m-motivo" maxlength="300" placeholder="Ej.: prueba de campo para la Municipalidad de Pacasmayo">
+      <label class="f">Al terminar el plazo</label>
+      <div class="seg" id="m-final"><button type="button" data-v="Devolver">↩️ Se devuelve sí o sí</button><button type="button" data-v="Puede quedarse si compra">💰 Se queda si compra</button></div>
+      <label class="f">Flete</label>
+      <div class="seg" id="m-flete"><button type="button" data-v="Transline">Lo paga Transline</button><button type="button" data-v="Cliente">Lo paga el cliente</button></div>
+    </div>
     <div id="box-oca" hidden>
       <p class="nota">El equipo de reemplazo sale <b>antes</b> de que el cliente devuelva el que tiene falla. Se crea una <b>OCA</b> y en Devoluciones queda pendiente de registro hasta que llegue el equipo con falla (plazo: 15 días).</p>
       <label class="f" for="oca-caso">Caso de Devoluciones (si ya existe)</label>
@@ -69,7 +82,7 @@
     </div>
   </fieldset>
   <fieldset>
-    <legend>Productos a alistar</legend>
+    <legend><span id="leg-prod">Productos a alistar</span></legend>
     <input type="search" id="buscar" placeholder="Buscar por nombre o SKU">
     <div class="chips" id="cats"></div>
     <div class="cat" id="catalogo"></div>
@@ -112,6 +125,7 @@
     <legend>Pago y embalaje</legend>
     <div class="chips" id="pago"></div>
     <p class="nota" id="pago-oca" hidden style="margin-top:0">Cambio anticipado: sin cobro.</p>
+    <p class="nota" id="pago-om" hidden style="margin-top:0">🧪 Muestra: sin cobro y sin comprobante.</p>
     <div id="box-credito" hidden class="credito-box">
       <label class="f" for="credito-dias">Días de crédito</label>
       <div class="credito-fila">
@@ -162,12 +176,13 @@
 
 <section class="view" id="v-ordenes" hidden>
   <div class="aviso" id="banner-nuevos" hidden></div>
+    <button type="button" class="banner-muestras" id="banner-muestras" hidden></button>
   <input type="search" id="f-buscar" class="buscar" placeholder="Buscar por cliente, código o DNI/RUC">
   <div class="filters">
     <select id="f-estado" aria-label="Filtrar por estado">
       <option value="activas">Sin despachar</option>
       <option value="">Todas</option>
-      <option value="sindatos">Sin datos del cliente</option><option value="anuladas">Anuladas</option><option>Pendiente</option><option>Alistado</option><option>Embalado</option><option>Despachado</option>
+      <option value="muestras">🧪 Muestras afuera</option><option value="sindatos">Sin datos del cliente</option><option value="anuladas">Anuladas</option><option>Pendiente</option><option>Alistado</option><option>Embalado</option><option>Despachado</option>
     </select>
     <button class="btn" id="actualizar" type="button">Actualizar</button>
   </div>
@@ -183,7 +198,7 @@
 </section>
 
 <section class="view" id="v-solicitudes" hidden>
-  <p class="nota" style="margin-top:0">Pedidos que un vendedor pidió anular o corregir después de que el almacén empezó a trabajarlos. Nadie puede aprobar su propia solicitud.</p>
+  <p class="nota" style="margin-top:0">Muestras nuevas por aprobar y pedidos que un vendedor pidió anular o corregir después de que el almacén empezó a trabajarlos. Nadie puede aprobar lo suyo.</p>
   <div id="lista-sol"></div>
 </section>
 

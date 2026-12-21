@@ -40,7 +40,7 @@ function tarjeta(o,clase){
   const total=o.productos.reduce((a,x)=>a+(+x.q||0),0);
   return '<div class="cab"><span class="od">'+esc(o.codigo)+'</span><span class="quien">Vendedor: '+esc(o.vendedor)+'</span></div>'+
     '<div class="dest">'+esc(destino(o))+'</div>'+
-    '<div class="chips">'+(o.tipo&&o.tipo!=="OD"?'<span class="chip tipo">🔁 '+(o.tipo==="OCA"?"CAMBIO ANTICIPADO":"ENVÍO POR GARANTÍA")+(o.caso?' · '+esc(o.caso):'')+'</span>':'')+(o.embalaje?'<span class="chip emb">'+esc(o.embalaje.toUpperCase())+'</span>':'')+
+    '<div class="chips">'+(o.tipo==="OM"?'<span class="chip tipo muestra">🧪 MUESTRA · NO FACTURAR</span>':o.tipo&&o.tipo!=="OD"?'<span class="chip tipo">🔁 '+(o.tipo==="OCA"?"CAMBIO ANTICIPADO":"ENVÍO POR GARANTÍA")+(o.caso?' · '+esc(o.caso):'')+'</span>':'')+(o.embalaje?'<span class="chip emb">'+esc(o.embalaje.toUpperCase())+'</span>':'')+
       (o.pago==="Contraentrega"?'<span class="chip cobrar">CONTRAENTREGA · COBRAR</span>':'')+
       (PAGO_BLOQUEA.includes(o.pago)?'<span class="chip cobrar">⛔ FALTA EL PAGO: AÚN NO PUEDE SALIR</span>':'')+
       (o.guia?'<span class="chip">🚚 GUÍA '+esc(o.guia.numero)+'</span>':'')+
@@ -80,9 +80,9 @@ function pintar(){
   if(regresan.length) dv.insertAdjacentHTML("beforeend",'<h2>↩️ Productos que regresan de una entrega</h2>');
   regresan.forEach(o=>(o.ajustes||[]).forEach((a,k)=>{ if(a.recibido) return;
     const d=document.createElement("div"); d.className="pedido espera";
-    d.innerHTML='<div class="cab"><span class="od">'+esc(o.codigo)+'</span><span class="quien">Vendedor: '+esc(o.vendedor)+'</span></div><div class="dest">'+esc(destino(o))+'</div>'+
+    d.innerHTML='<div class="cab"><span class="od">'+esc(o.codigo)+'</span><span class="quien">Vendedor: '+esc(o.vendedor)+'</span></div>'+(o.tipo==="OM"?'<div class="chips"><span class="chip tipo muestra">🧪 DEVOLUCIÓN DE MUESTRA</span></div>':'')+'<div class="dest">'+esc(destino(o))+'</div>'+
       '<ul class="prod">'+a.items.map(x=>'<li><span class="q">'+x.q+' ×</span><span>'+esc(x.p)+(x.s?'<small>'+esc(x.s)+'</small>':'')+'</span></li>').join("")+'</ul>'+
-      '<div class="obs">Motivo: '+esc(a.motivo)+(a.reemplazo?' · Se repone con '+esc(a.reemplazo):'')+'</div>'+
+      '<div class="obs">'+(o.tipo==="OM"?'':'Motivo: ')+esc(a.motivo)+(a.reemplazo?' · Se repone con '+esc(a.reemplazo):'')+'</div>'+
       '<div class="acc"><button type="button" class="alm-btn ancho">✓ Ya llegaron al almacén</button></div>';
     d.querySelector("button").onclick=async e=>{ const r=await TLConfirm({titulo:"¿Llegaron estos productos de "+o.codigo+"?",texto:a.items.map(x=>x.q+" × "+x.p).join(", "),si:"Sí, ya están aquí",no:"Todavía no"}); if(!r.ok) return;
       e.target.disabled=true; try{ const j=await api({action:"ajusteRecibido",codigo:o.codigo,idx:k}); reemplazar(j.orden); pintar(); toast("✓ "+o.codigo+": productos recibidos"); }catch(err){ e.target.disabled=false; toast(msg(err)); } };
@@ -241,7 +241,8 @@ async function cargar(){
     if(!j.ok){ sinAcceso("Tu usuario no tiene acceso a Alistar pedidos. Pide a la administración el rol «Almacén» en Despachos."); return; }
     U=j.usuario; $("#u-nombre").textContent=U.nombre;
     if(!(U.roles||[U.rol]).some(r=>r==="almacen"||r==="admin")){ sinAcceso("Esta pantalla es para el almacén. Los vendedores usan Despachos desde el inicio."); return; }
-    ordenes=j.ordenes; const prev=previo; detectar(); pintar(); recordar(); if(!prev) recordar();
+    // la muestra (OM) aparece recién cuando un supervisor la aprueba
+    ordenes=j.ordenes.filter(o=>!(o.tipo==="OM"&&o.aprob&&o.aprob.estado!=="Aprobada")); const prev=previo; detectar(); pintar(); recordar(); if(!prev) recordar();
     const h=new Date(); $("#sync").textContent="Actualizado "+String(h.getHours()).padStart(2,"0")+":"+String(h.getMinutes()).padStart(2,"0");
   }catch(e){ $("#sync").textContent="Sin conexión"; }
 }

@@ -51,7 +51,7 @@
     const sinVenta = !!op.sinVenta, drop = !!op.dropship, fijo = ["Boleta", "Factura", "Ticket"].indexOf(op.comprobanteFijo) >= 0 ? op.comprobanteFijo : "";
     const S = { comprobante: sinVenta ? "Sin venta" : (fijo || "Boleta"), destino: "Lima", entrega: "Delivery", entregaProv: "Recojo en agencia", agencia: "", aten: true };
     root.innerHTML =
-      '<fieldset><legend>1. ' + (fijo === "Factura" ? "Datos de tu empresa" : (fijo || sinVenta ? "Tus datos" : "Comprobante de pago")) + '</legend>' + (sinVenta ? '<div class="aviso" style="margin:0 0 10px">🔁 Envío por cambio o garantía: no se emite comprobante de venta.</div>' : (fijo ? '' : seg("comprobante", ["Boleta", "Factura", "Ticket"], S.comprobante))) +
+      '<fieldset><legend>1. ' + (fijo === "Factura" ? "Datos de tu empresa" : (fijo || sinVenta ? "Tus datos" : "Comprobante de pago")) + '</legend>' + (sinVenta ? '<div class="aviso" style="margin:0 0 10px">📦 Este envío no lleva comprobante de venta.</div>' : (fijo ? '' : seg("comprobante", ["Boleta", "Factura", "Ticket"], S.comprobante))) +
       '<div class="hint" id="fc-ticket-nota" hidden>Ticket de venta: el DNI es opcional, pero nos ayuda a registrarte como cliente.</div>' +
       '<div id="fc-boleta">' + campo("nombre", "Nombre y apellidos", 'type="text" autocomplete="name" placeholder="Ej.: Eduardo Ramírez Torres"') +
         campo("dni", "DNI o carné de extranjería", 'type="tel" inputmode="numeric" maxlength="12" placeholder="8 dígitos"') + '</div>' +

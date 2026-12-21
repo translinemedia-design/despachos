@@ -7,6 +7,14 @@ const pad = n => String(n).padStart(2,"0");
 const ESTADOS = ["Pendiente","Alistado","Embalado","Despachado"];
 const PAGOS = ["Cancelado","Crédito","Adelanto 50% · saldo en agencia","Adelanto · saldo antes de despachar","Contraentrega","Pendiente"];
 const pagoTxt = o => o.pago==="Crédito" ? "Crédito a "+(o.creditoDias||"?")+" días" : o.pago;
+const sinVentaT = () => S.tipoOrden==="Cambio anticipado"||S.tipoOrden==="Muestra";
+const fDesp = o => { const s=String((o.t&&o.t.Despachado)||"").split(" ")[0].split("/"); return s.length===3?new Date(+s[2],+s[1]-1,+s[0]):null; };
+const mVence = o => { const f=fDesp(o); return f&&o.muestra?new Date(f.getTime()+o.muestra.dias*86400000):null; };
+const mAfuera = o => o.tipo==="OM"&&(o.estado==="Despachado"||o.estado==="Entregado")&&netos(o).some(x=>x.q>0);
+const fmtF = d => d?String(d.getDate()).padStart(2,"0")+"/"+String(d.getMonth()+1).padStart(2,"0")+"/"+d.getFullYear():"";
+function mEstado(o){ const v=mVence(o); if(!v) return {txt:"vence "+o.muestra.dias+" días después de salir",cls:"aviso"};
+  const d=Math.ceil((v-Date.now())/86400000);
+  return d<0?{txt:"VENCIDA hace "+(-d)+(-d===1?" día":" días")+" ("+fmtF(v)+")",cls:"alerta",venc:true}:{txt:"vence "+fmtF(v)+" · "+(d===0?"hoy":"faltan "+d+(d===1?" día":" días")),cls:d<=2?"alerta":"aviso"}; }
 const horarioTxt = o => [o.fechaEntrega?o.fechaEntrega.split("-").reverse().join("/"):"", o.horario||""].filter(Boolean).join(" · ");
 const netos = o => { const n=o.productos.map(x=>Object.assign({},x)); (o.ajustes||[]).forEach(a=>a.items.forEach(it=>{ if(n[it.i]) n[it.i].q=Math.max(0,n[it.i].q-it.q); })); return n; };
 const diasCredito = () => { const n=parseInt(($("#credito-dias")||{}).value,10); return n>0&&n<=180?n:0; };
@@ -33,7 +41,7 @@ const opForm = (sinVenta, drop) => ({ agencias, sinVenta: !!sinVenta, dropship: 
 let nuevos = new Set(LS.get("tl_nuevos",[]));
 let estadosPrev = LS.get("tl_estados4",null);
 let formNueva = null, formDatos = null, ordenDatos = null;
-const S = { compLink:"Boleta", canal:"Directa", cfgModo:"Personalizada", lineas:[], pago:"Cancelado", embalaje:"Automático", quien:"El cliente (link)", destino:"", tipoOrden:"Venta" };
+const S = { compLink:"Boleta", canal:"Directa", cfgModo:"Personalizada", lineas:[], pago:"Cancelado", embalaje:"Automático", quien:"El cliente (link)", destino:"", tipoOrden:"Venta", mFinal:"Devolver", mFlete:"Transline" };
 let creada = null, hechos = new Set();
 
 /* ---------- utilidades ---------- */
@@ -47,7 +55,7 @@ function qrURL(o){ return new URL("./#o="+o.codigo, location.href).href; }
 function rol(...r){ return !!U && (U.roles||[U.rol]).some(x=>r.includes(x)); }
 const soloAlmacen = () => rol("almacen") && !rol("vendedor","admin");
 function claseEstado(e){ return {"Esperando cliente":"esperando","Pendiente":"pendiente","Alistado":"alistado","Embalado":"embalado","Despachado":"despachado","Anulada":"anulada"}[e]||""; }
-const ERRORES={motivo:"Explica qué pasó (al menos 10 letras).",estado:"Esta orden ya no está en un estado que permita este cambio.",pago:"Falta el pago: el pedido no puede salir hasta confirmarlo.",pagado:"El pedido ya está pagado.",permiso:"Tu usuario no tiene permiso para esto.",sin_datos:"Falta que el cliente complete sus datos.",anulada:"La orden está anulada.",despachado:"La orden ya salió: se gestiona como devolución.",solicitud:"Hay una solicitud de anulación o corrección pendiente.",ya_solicitada:"Ya hay una solicitud pendiente para esta orden.",motivo:"Escribe el motivo (al menos 10 caracteres).",propia:"No puedes aprobar tu propia solicitud. Debe hacerlo otro supervisor.",config:"Falta confirmar la configuración de las luminarias.",sin_solicitud:"La solicitud ya fue resuelta."};
+const ERRORES={aprobacion:"Esta muestra aún no está aprobada.",propia:"Tú creaste esta muestra: debe aprobarla otra persona con permiso para aprobar muestras.",muestra:"Escribe el motivo de la muestra.",motivo:"Explica qué pasó (al menos 10 letras).",estado:"Esta orden ya no está en un estado que permita este cambio.",pago:"Falta el pago: el pedido no puede salir hasta confirmarlo.",pagado:"El pedido ya está pagado.",permiso:"Tu usuario no tiene permiso para esto.",sin_datos:"Falta que el cliente complete sus datos.",anulada:"La orden está anulada.",despachado:"La orden ya salió: se gestiona como devolución.",solicitud:"Hay una solicitud de anulación o corrección pendiente.",ya_solicitada:"Ya hay una solicitud pendiente para esta orden.",motivo:"Escribe el motivo (al menos 10 caracteres).",propia:"No puedes aprobar tu propia solicitud. Debe hacerlo otro supervisor.",config:"Falta confirmar la configuración de las luminarias.",sin_solicitud:"La solicitud ya fue resuelta."};
 const msgError=e=>ERRORES[e.message]||"No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.";
 
 async function api(body){
@@ -67,23 +75,29 @@ function sonar(){
       o.connect(g).connect(audio.destination);o.start(t+d);o.stop(t+d+.3)}); }catch(e){}
   try{ navigator.vibrate&&navigator.vibrate([200,100,200]); }catch(e){}
 }
-function firma(o){ return o.estado+"|"+(o.c?1:0)+"|"+(o.sol?o.sol.estado:""); }
+function firma(o){ return o.estado+"|"+(o.c?1:0)+"|"+(o.sol?o.sol.estado:"")+"|"+(o.aprob?o.aprob.estado:""); }
+const omPend = o => o.tipo==="OM"&&o.aprob&&o.aprob.estado==="Por aprobar"&&o.estado!=="Anulada";
 function detectarCambios(){
   const actual={}; ordenes.forEach(o=>actual[o.codigo]=firma(o));
   if(estadosPrev){
-    const datosV=[], nuevasA=[], listasA=[], solNuevas=[], solResueltas=[];
+    const datosV=[], nuevasA=[], listasA=[], solNuevas=[], solResueltas=[], omNuevas=[], omResueltas=[];
     ordenes.forEach(o=>{
       const antes=estadosPrev[o.codigo], p=antes?antes.split("|"):null, teniaDatos=p&&p[1]==="1";
       if(o.c && antes!==undefined && !teniaDatos){
         if(rol("vendedor","admin") && (rol("admin")||o.vendedor===U.nombre)){ datosV.push(o); nuevos.add(o.codigo); }
         if(rol("almacen","admin") && o.estado==="Embalado" && o.bultos) listasA.push(o);
       }
-      if(antes===undefined && soloAlmacen()) nuevasA.push(o);
+      if(antes===undefined && soloAlmacen() && !omPend(o)) nuevasA.push(o);
+      const apAntes=p?(p[3]||""):undefined, apAhora=o.aprob?o.aprob.estado:"";
+      if(apAhora==="Por aprobar" && apAntes!=="Por aprobar" && rol("aprobarOM") && o.vendedor!==U.nombre && o.estado!=="Anulada") omNuevas.push(o);
+      if(apAntes==="Por aprobar" && (apAhora==="Aprobada"||apAhora==="Rechazada") && o.vendedor===U.nombre) omResueltas.push(o);
       const solAntes=p?p[2]:"", solAhora=o.sol?o.sol.estado:"";
       if(solAhora==="Solicitada" && solAntes!=="Solicitada" && rol("supervisor") && o.sol.por!==U.nombre) solNuevas.push(o);
       if(solAntes==="Solicitada" && (solAhora==="Aprobada"||solAhora==="Rechazada") && o.sol.por===U.nombre) solResueltas.push(o);
     });
-    if(solResueltas.length){ sonar(); const o=solResueltas[0]; toast((o.sol.estado==="Aprobada"?"✅ Aprobada: ":"❌ Rechazada: ")+(o.sol.tipo==="anulacion"?"anulación":"corrección")+" de "+o.codigo); }
+    if(omResueltas.length){ sonar(); const o=omResueltas[0]; toast(o.aprob.estado==="Aprobada"?"✅ Muestra "+o.codigo+" aprobada por "+o.aprob.por+": ya puedes enviarla a Envíos":"❌ Muestra "+o.codigo+" rechazada: "+(o.aprob.comentario||"")); }
+    else if(omNuevas.length){ sonar(); toast("🧪 Muestra por aprobar: "+omNuevas.map(o=>o.codigo).join(", ")); }
+    else if(solResueltas.length){ sonar(); const o=solResueltas[0]; toast((o.sol.estado==="Aprobada"?"✅ Aprobada: ":"❌ Rechazada: ")+(o.sol.tipo==="anulacion"?"anulación":"corrección")+" de "+o.codigo); }
     else if(solNuevas.length){ sonar(); toast("🔔 Nueva solicitud por revisar: "+solNuevas.map(o=>o.codigo).join(", ")); }
     else if(datosV.length){ sonar(); toast(datosV.length===1?"✅ "+datosV[0].codigo+": "+datosV[0].c.nombre+" completó sus datos":"✅ "+datosV.length+" clientes completaron sus datos"); }
     else if(listasA.length){ sonar(); toast("🏷️ Etiquetas listas para imprimir: "+listasA.map(o=>o.codigo).join(", ")); }
@@ -97,6 +111,7 @@ function visto(cod){ if(nuevos.delete(cod)){ LS.set("tl_nuevos",[...nuevos]); do
 /* ---------- mensajes ---------- */
 function destinoDe(o){ return o.c ? o.c.destino : (o.destinoPrev||""); }
 function msgLink(o){
+  if(o.tipo==="OM") return "Hola 👋, te saluda *Transline*.\n\nPara enviarte la muestra *"+o.codigo+"*, completa tus datos de envío aquí:\n"+linkCliente(o)+"\n\nTe tomará menos de un minuto.";
   return "Hola 👋, gracias por tu compra en *Transline*.\n\nPara emitir tu comprobante y preparar tu pedido *"+o.codigo+"*, completa tus datos aquí:\n"+linkCliente(o)+"\n\nTe tomará menos de un minuto.";
 }
 /* Grupo de Envíos (almacén): ligero, sin datos de facturación ni del cliente */
@@ -105,6 +120,7 @@ function msgEnvios(o){
   L.push("📦 *"+o.codigo+"* · "+o.vendedor);
   if(o.tipo==="OCA") L.push("🔁 *CAMBIO ANTICIPADO*"+(o.caso?" · "+o.caso:"")+" · sin cobro");
   if(o.tipo==="OC"||o.tipo==="OG") L.push("🔁 *ENVÍO POR GARANTÍA* · "+o.caso);
+  if(o.tipo==="OM") L.push("🧪 *MUESTRA EN PRÉSTAMO · NO FACTURAR*"+(o.muestra&&o.muestra.flete==="Cliente"?" · flete lo paga el cliente":""));
   if(d==="Provincia"){ const ciudad=c&&c.ciudad?" – "+c.ciudad:""; const ag=c&&c.agencia?c.agencia+(c.entrega==="Entrega a domicilio"?" · a domicilio":(c.sede?" ("+c.sede+")":"")):"Agencia por confirmar"; L.push("📍 Provincia"+ciudad+" · "+ag); }
   else if(d==="Lima"){ L.push("📍 Lima"+(c?(c.entrega==="Recojo en tienda"?" · Recojo en tienda":(c.distrito?" – "+c.distrito:"")):"")); }
   else L.push("📍 Destino por confirmar");
@@ -127,7 +143,9 @@ function msgComprobantes(o){
   const c=o.c||{}, L=[];
   L.push("📄 *"+o.codigo+"* · "+o.vendedor);
   if(o.canal==="Dropshipping") L.push("🛒 *DROPSHIPPING* · comprobante para el distribuidor: *"+o.distribuidor+"*");
-  if(o.tipo&&o.tipo!=="OD") L.push("🔁 *"+(o.tipo==="OCA"?"Cambio anticipado":"Envío por garantía")+"*"+(o.caso?" · "+o.caso:"")+" · sin venta: solo guía de remisión");
+  if(o.tipo==="OM") L.push("🧪 *MUESTRA EN PRÉSTAMO* · *NO FACTURAR*: solo guía de remisión"+(o.muestra?"\n📅 Plazo: "+o.muestra.dias+" días · "+o.muestra.final+" · flete: "+(o.muestra.flete==="Cliente"?"lo paga el cliente":"Transline")+"\n🎯 "+o.muestra.motivo:""));
+  else if(o.tipo&&o.tipo!=="OD") L.push("🔁 *"+(o.tipo==="OCA"?"Cambio anticipado":"Envío por garantía")+"*"+(o.caso?" · "+o.caso:"")+" · sin venta: solo guía de remisión");
+  if(o.sinSalida) L.push("🧪 *Venta de la muestra "+o.sinSalida+"*: los productos ya están con el cliente. *Solo comprobante, sin guía de remisión.*");
   L.push("");
   L.push("🧾 *"+(c.comprobante||"—").toUpperCase()+"*");
   L.push("🧑 *"+(c.nombre||"—")+"*");
@@ -164,7 +182,7 @@ function renderCat(){
   const exacto=catalogo.some(p=>p.n.toLowerCase()===q||(p.s&&p.s.toLowerCase()===q));
   $("#addrow").hidden=!q||exacto; if(q&&!exacto)$("#agregar-nuevo").textContent="Agregar “"+raw+"”";
 }
-function addLinea(p){const ln=S.lineas.find(l=>key(l)===key(p));if(ln)ln.q++;else S.lineas.push({p:p.n,n:p.n,s:p.s||"",q:1,st:p.st,pu:p.pv||0,cfg:!!p.cfg,pastoral:!!p.pastoral,tuboTipo:p.tubo||"",vaTubo:null,tuboQ:1,tuboPropio:false});renderLineas();sync()}
+function addLinea(p){ if(S.deMuestra){ toast("En la venta de una muestra solo van los productos que ya tiene el cliente. Para otros productos, crea una orden aparte."); return; } const ln=S.lineas.find(l=>key(l)===key(p));if(ln)ln.q++;else S.lineas.push({p:p.n,n:p.n,s:p.s||"",q:1,st:p.st,pu:p.pv||0,cfg:!!p.cfg,pastoral:!!p.pastoral,tuboTipo:p.tubo||"",vaTubo:null,tuboQ:1,tuboPropio:false});renderLineas();sync()}
 function renderLineas(){
   const el=$("#lineas");el.innerHTML="";
   if(!S.lineas.length) el.innerHTML='<li class="empty">Toca un producto de la lista para agregarlo.</li>';
@@ -172,10 +190,10 @@ function renderLineas(){
     li.innerHTML='<span class="name">'+esc(l.p)+(l.cfg?' ⚙️':'')+(l.s?'<small class="sku">'+esc(l.s)+'</small>':'')+(l.st!=null&&l.q>l.st?'<small class="sin-stock">⚠️ En SUSII hay '+l.st+' en stock</small>':'')+'</span><div class="step"><button type="button" aria-label="Quitar uno">−</button><input type="tel" inputmode="numeric" aria-label="Cantidad" value="'+l.q+'"><button type="button" aria-label="Agregar uno">+</button></div>';
     const b=li.querySelectorAll("button"),inp=li.querySelector("input");
     b[0].onclick=()=>{l.q--;if(l.q<=0)S.lineas.splice(i,1);renderLineas();sync()};
-    b[1].onclick=()=>{l.q++;if(!l.tuboPropio)l.tuboQ=l.q;renderLineas();sync()};
-    inp.onchange=()=>{const n=parseInt(inp.value,10);if(!n||n<=0)S.lineas.splice(i,1);else{l.q=n;if(!l.tuboPropio)l.tuboQ=n;}renderLineas();sync()};
+    b[1].onclick=()=>{ if(S.deMuestra&&l.q>=l.maxQ){ toast("El cliente tiene "+l.maxQ+" de este producto"); return; } l.q++;if(!l.tuboPropio)l.tuboQ=l.q;renderLineas();sync()};
+    inp.onchange=()=>{let n=parseInt(inp.value,10); if(S.deMuestra&&n>l.maxQ){ n=l.maxQ; toast("El cliente tiene "+l.maxQ+" de este producto"); }if(!n||n<=0)S.lineas.splice(i,1);else{l.q=n;if(!l.tuboPropio)l.tuboQ=n;}renderLineas();sync()};
     el.appendChild(li);
-    if(S.tipoOrden!=="Cambio anticipado"){ const pr=document.createElement("li"); pr.className="precio-li";
+    if(!sinVentaT()){ const pr=document.createElement("li"); pr.className="precio-li";
       pr.innerHTML='<label>Precio de venta c/u (con IGV)</label><span class="precio-in">S/ <input type="tel" inputmode="decimal" value="'+(l.pu||"")+'" placeholder="0.00" aria-label="Precio de '+esc(l.p)+'"></span>'+(l.pu>0?'<span class="precio-sub">= S/ '+(l.pu*l.q).toFixed(2)+'</span>':'');
       const ip=pr.querySelector("input"); ip.onchange=()=>{ l.pu=Math.max(0,parseFloat(String(ip.value).replace(",","."))||0); renderLineas(); sync(); };
       el.appendChild(pr); }
@@ -222,25 +240,32 @@ document.addEventListener("input",e=>{ if(e.target.closest&&e.target.closest("#c
 document.addEventListener("change",e=>{ if(e.target.closest&&e.target.closest("#cfg-niveles")) totalCfg(); });
 function sync(){
   const corr=!!S.corrigiendo, yo=S.quien==="Los lleno yo";
-  $("#box-cliente").hidden=corr; $("#box-link").hidden=yo; $("#box-yo").hidden=!yo; $("#box-destino").hidden=yo||corr;
+  $("#box-cliente").hidden=corr; $("#box-link").hidden=yo; $("#box-yo").hidden=!yo; $("#box-destino").hidden=yo||corr||!!S.deMuestra;
   $("#box-config").hidden=!necesitaConfig(); $("#cfg-campos").hidden=S.cfgModo==="De fábrica";
-  const oca=S.tipoOrden==="Cambio anticipado", drop=!oca&&S.canal==="Dropshipping";
-  $("#box-canal").hidden=oca||corr; $("#box-comp-link").hidden=oca; $("#box-drop").hidden=!drop;
-  $("#box-oca").hidden=!oca||corr; $("#pago").hidden=oca; $("#pago-oca").hidden=!oca;
-  $("#box-credito").hidden=oca||S.pago!=="Crédito";
-  const modoForm=oca+"|"+drop;
+  const oca=S.tipoOrden==="Cambio anticipado", om=S.tipoOrden==="Muestra", sv=oca||om, dem=!!S.deMuestra, drop=!sv&&!dem&&S.canal==="Dropshipping";
+  $("#tipo-orden").closest("fieldset").hidden=dem;
+  $("#box-canal").hidden=sv||corr||dem; $("#box-comp-link").hidden=sv; $("#box-drop").hidden=!drop;
+  $("#box-oca").hidden=!oca||corr; $("#box-muestra").hidden=!om||corr; $("#pago").hidden=sv; $("#pago-oca").hidden=!oca; $("#pago-om").hidden=!om;
+  $("#box-credito").hidden=sv||S.pago!=="Crédito";
+  $("#banner-dem").hidden=!dem; if(dem) $("#dem-cod").textContent=S.deMuestra.codigo;
+  ["#buscar","#cats","#catalogo"].forEach(q=>{ const e=$(q); if(e) e.hidden=dem; }); if($("#leg-prod")) $("#leg-prod").textContent=dem?"Productos que compra":"Productos a alistar";
+  ["#embalaje",".horario-box"].forEach(q=>{ const e=$(q); if(e){ e.hidden=dem; const pv=e.previousElementSibling; if(q==="#embalaje"&&pv) pv.hidden=dem; const nx=e.nextElementSibling; if(q==="#embalaje"&&nx&&nx.classList.contains("hint")) nx.hidden=dem; } });
+  const modoForm=sv+"|"+drop+"|"+dem;
   if(formNueva&&formNueva._modo!==modoForm){ $("#form-nueva").innerHTML=""; formNueva=null; }
-  if(yo&&!corr&&!formNueva){ formNueva=FormCliente($("#form-nueva"),S.destino?{destino:S.destino}:null,opForm(oca,drop)); formNueva._modo=modoForm; }
-  const falta=[]; if(!S.lineas.length) falta.push("productos"); if(!corr&&!yo&&!S.destino) falta.push("Lima o Provincia");
+  if(yo&&!corr&&!formNueva){ formNueva=FormCliente($("#form-nueva"),S.prefillC||(S.destino?{destino:S.destino}:null),opForm(sv,drop)); formNueva._modo=modoForm; }
+  const falta=[]; if(!S.lineas.length) falta.push("productos"); if(!corr&&!yo&&!S.destino&&!S.deMuestra) falta.push("Lima o Provincia");
   $("#missing").textContent=falta.length?"Falta: "+falta.join(", "):"";
   $("#enviar").disabled=!!falta.length; $("#enviar").textContent=corr?"Guardar corrección":"Crear orden";
 }
-function limpiarNueva(){ if($("#credito-dias")) $("#credito-dias").value=""; ponerHorario("","");  S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden");
+function limpiarNueva(){ if($("#credito-dias")) $("#credito-dias").value=""; ponerHorario("","");  S.compLink="Boleta"; if($("#comp-link")) seg($("#comp-link"),"compLink"); S.canal="Directa"; if($("#canal")) seg($("#canal"),"canal"); if($("#distribuidor")) $("#distribuidor").value=""; S.tipoOrden="Venta"; if($("#tipo-orden")) seg($("#tipo-orden"),"tipoOrden"); S.deMuestra=null; S.prefillC=null; S.mFinal="Devolver"; S.mFlete="Transline"; seg($("#m-final"),"mFinal"); seg($("#m-flete"),"mFlete"); if($("#m-dias")) $("#m-dias").value="15"; if($("#m-motivo")) $("#m-motivo").value="";
 seg($("#cfg-modo"),"cfgModo"); ["#oca-caso","#oca-modelo"].forEach(id=>{ if($(id)) $(id).value=""; }); if($("#oca-q")) $("#oca-q").value="1"; S.lineas=[]; S.pago="Cancelado"; S.embalaje="Automático"; S.destino=""; S.corrigiendo=null; $("#banner-corr").hidden=true;
   chips($("#pago"),PAGOS,"pago"); seg($("#embalaje"),"embalaje"); seg($("#destino-nueva"),"destino");
   ["#obs","#tel-cliente","#buscar"].forEach(id=>$(id).value=""); cargarConfig(null); if(formNueva){ $("#form-nueva").innerHTML=""; formNueva=null; } renderLineas(); sync(); }
 seg($("#destino-nueva"),"destino");
 seg($("#tipo-orden"),"tipoOrden");
+seg($("#m-final"),"mFinal"); seg($("#m-flete"),"mFlete");
+document.querySelectorAll("#m-dias-rapido button").forEach(b=>b.onclick=()=>{ $("#m-dias").value=b.dataset.d; });
+$("#dem-cancelar").onclick=()=>{ limpiarNueva(); tab("ordenes"); };
 seg($("#cfg-modo"),"cfgModo");
 seg($("#canal"),"canal");
 seg($("#comp-link"),"compLink");
@@ -255,22 +280,27 @@ async function crearOrden(){
   if(S.corrigiendo) return guardarCorreccion();
   if(!S.lineas.length){ toast("Agrega al menos un producto"); return; }
   if(S.lineas.some(l=>l.pastoral&&l.vaTubo===null)){ toast("Indica si los equipos Pastoral van con tubo"); $("#lineas").scrollIntoView({block:"center",behavior:"smooth"}); return; }
-  if(S.tipoOrden!=="Cambio anticipado"&&S.pago==="Crédito"&&!diasCredito()){ toast("Indica los días de crédito"); $("#credito-dias").focus(); return; }
-  if(S.tipoOrden!=="Cambio anticipado"&&S.lineas.some(l=>!(l.pu>0))){ toast("Falta el precio de venta de algún producto"); $("#lineas").scrollIntoView({block:"center",behavior:"smooth"}); return; }
-  if(S.tipoOrden!=="Cambio anticipado"&&S.canal==="Dropshipping"&&!$("#distribuidor").value.trim()){ toast("Escribe el nombre del distribuidor"); $("#distribuidor").focus(); return; }
+  if(!sinVentaT()&&S.pago==="Crédito"&&!diasCredito()){ toast("Indica los días de crédito"); $("#credito-dias").focus(); return; }
+  if(!sinVentaT()&&S.lineas.some(l=>!(l.pu>0))){ toast("Falta el precio de venta de algún producto"); $("#lineas").scrollIntoView({block:"center",behavior:"smooth"}); return; }
+  if(S.tipoOrden==="Muestra"&&$("#m-motivo").value.trim().length<5){ toast("Escribe el motivo de la muestra"); $("#m-motivo").focus(); return; }
+  if(S.tipoOrden==="Muestra"&&!(parseInt($("#m-dias").value,10)>0)){ toast("Indica el plazo de devolución en días"); $("#m-dias").focus(); return; }
+  if(!sinVentaT()&&!S.deMuestra&&S.canal==="Dropshipping"&&!$("#distribuidor").value.trim()){ toast("Escribe el nombre del distribuidor"); $("#distribuidor").focus(); return; }
   const yo=S.quien==="Los lleno yo"; let c=null;
   if(yo){ c=formNueva.validar(); if(!c){ toast("Revisa los datos del cliente"); return; } }
-  else if(!S.destino){ toast("Elige Lima o Provincia"); return; }
+  else if(!S.destino&&!S.deMuestra){ toast("Elige Lima o Provincia"); return; }
   const config=validarConfig(); if(config===false) return;
   const oca=S.tipoOrden==="Cambio anticipado";
   if(oca&&!$("#oca-modelo").value.trim()){ toast("Indica qué equipo con falla devolverá el cliente"); $("#oca-modelo").focus(); return; }
   if(oca&&$("#oca-caso").value.trim()&&!/^GAR-\d{4,}$/i.test($("#oca-caso").value.trim())){ toast("El caso debe tener el formato GAR-0023"); $("#oca-caso").focus(); return; }
-  const r=await TLConfirm({titulo:oca?"¿Crear la orden de cambio anticipado (OCA)?":"¿Crear la orden?",texto:S.lineas.reduce((a,l)=>a+l.q,0)+" productos · "+(yo?c.destino:S.destino)+(config?(config.fabrica?" · configuración de fábrica (no necesita configurar)":" · con configuración personalizada de drivers"):""),si:"Sí, crear"});
+  const om=S.tipoOrden==="Muestra";
+  const r=await TLConfirm({titulo:oca?"¿Crear la orden de cambio anticipado (OCA)?":om?"¿Crear la orden de muestra (OM)?":S.deMuestra?"¿Crear la venta de la muestra "+S.deMuestra.codigo+"?":"¿Crear la orden?",
+    texto:S.deMuestra?S.lineas.reduce((a,l)=>a+l.q,0)+" productos · no pasa por el almacén":S.lineas.reduce((a,l)=>a+l.q,0)+" productos · "+(yo?c.destino:S.destino)+(om?" · devolver en "+parseInt($("#m-dias").value,10)+" días":"")+(config?(config.fabrica?" · configuración de fábrica (no necesita configurar)":" · con configuración personalizada de drivers"):""),si:"Sí, crear"});
   if(!r.ok) return;
   idPendiente=idPendiente||idTemporal();
   const orden={idc:idPendiente,productos:S.lineas.map(lineaOrden),pago:S.pago,creditoDias:S.pago==="Crédito"?diasCredito():0,...leerHorario(),obs:$("#obs").value.trim(),
-    telCliente:$("#tel-cliente").value.replace(/\D/g,""),embalajeModo:S.embalaje,destino:yo?c.destino:S.destino,c,config,
-    tipoOrden:S.tipoOrden,canal:S.canal,compPrev:!yo&&S.tipoOrden!=="Cambio anticipado"?S.compLink:"",distribuidor:$("#distribuidor").value.trim(),caso:$("#oca-caso").value.trim().toUpperCase(),devolver:oca?{modelo:$("#oca-modelo").value.trim(),q:$("#oca-q").value}:null};
+    telCliente:$("#tel-cliente").value.replace(/\D/g,""),embalajeModo:S.embalaje,destino:yo?c.destino:(S.destino||(S.prefillC&&S.prefillC.destino)||""),c,config,
+    tipoOrden:S.tipoOrden,canal:S.canal,compPrev:!yo&&!sinVentaT()?S.compLink:"",deMuestra:S.deMuestra?{codigo:S.deMuestra.codigo,items:S.lineas.filter(l=>l.mi!=null).map(l=>({i:l.mi,q:l.q}))}:null,
+    muestra:om?{dias:parseInt($("#m-dias").value,10),motivo:$("#m-motivo").value.trim(),final:S.mFinal,flete:S.mFlete}:null,distribuidor:$("#distribuidor").value.trim(),caso:$("#oca-caso").value.trim().toUpperCase(),devolver:oca?{modelo:$("#oca-modelo").value.trim(),q:$("#oca-q").value}:null};
   const b=$("#enviar"); b.disabled=true; b.textContent="Creando…";
   try{
     const j=await api({action:"crear",orden}); const o=j.orden; idPendiente=null;
@@ -330,15 +360,33 @@ function detalleSol(o){
 }
 function renderSolicitudes(){
   const el=$("#lista-sol"); if(!el) return;
-  const l=ordenes.filter(o=>o.sol&&o.sol.estado==="Solicitada");
-  const n=l.filter(o=>o.sol.por!==(U&&U.nombre)).length; $("#n-sol").textContent=n; $("#n-sol").hidden=!n;
-  el.innerHTML=l.length?"":'<p class="vacio">No hay solicitudes pendientes. 👍</p>';
+  const l=rol("supervisor")?ordenes.filter(o=>o.sol&&o.sol.estado==="Solicitada"):[], om=rol("aprobarOM")?ordenes.filter(omPend):[];
+  const n=l.filter(o=>o.sol.por!==(U&&U.nombre)).length+om.filter(o=>o.vendedor!==(U&&U.nombre)).length; $("#n-sol").textContent=n; $("#n-sol").hidden=!n;
+  el.innerHTML=l.length||om.length?"":'<p class="vacio">No hay solicitudes pendientes. 👍</p>';
+  if(om.length) el.insertAdjacentHTML("beforeend",'<h3 class="sol-tit">🧪 Muestras por aprobar</h3>');
+  om.forEach(o=>{ const d=document.createElement("div"); d.className="order"; const propia=o.vendedor===U.nombre, m=o.muestra||{};
+    d.innerHTML='<div class="top"><b>'+esc(o.codigo)+'</b><span>'+esc(o.c?o.c.nombre:"Cliente por confirmar")+' · '+esc(o.vendedor)+'</span></div>'+
+      '<div class="sol-box"><b>Muestra · devolver en '+m.dias+' días · '+esc(m.final||"")+'</b>🎯 '+esc(m.motivo||"")+'<br>'+o.productos.map(x=>x.q+" × "+esc(x.p)).join(", ")+
+      '<br>📍 '+esc(lugarCorto(o))+' · flete: '+(m.flete==="Cliente"?"lo paga el cliente":"Transline")+'</div>'+
+      '<div class="acts">'+(propia?'<span class="nota">Es tu muestra: debe aprobarla otra persona con permiso para aprobar muestras.</span>':'<button type="button" class="btn primary" data-a="si">Aprobar</button><button type="button" class="btn peligro" data-a="no">Rechazar</button>')+'</div>';
+    const si=d.querySelector('[data-a="si"]'), no=d.querySelector('[data-a="no"]');
+    if(si) si.onclick=()=>resolverMuestra(o,true); if(no) no.onclick=()=>resolverMuestra(o,false);
+    el.appendChild(d); });
+  if(om.length&&l.length) el.insertAdjacentHTML("beforeend",'<h3 class="sol-tit">✏️ Anulaciones y correcciones</h3>');
   l.forEach(o=>{ const d=document.createElement("div"); d.className="order"; const propia=o.sol.por===U.nombre;
     d.innerHTML='<div class="top"><b>'+esc(o.codigo)+'</b><span>'+esc(o.c?o.c.nombre:"Cliente por confirmar")+' · '+esc(o.vendedor)+' · '+esc(o.estado)+'</span></div><div class="sol-box">'+detalleSol(o)+'</div>'+
       '<div class="acts">'+(propia?'<span class="nota">Es tu solicitud: debe aprobarla otro supervisor.</span>':'<button type="button" class="btn primary" data-a="si">Aprobar</button><button type="button" class="btn peligro" data-a="no">Rechazar</button>')+'</div>';
     const si=d.querySelector('[data-a="si"]'), no=d.querySelector('[data-a="no"]');
     if(si) si.onclick=()=>resolver(o,true); if(no) no.onclick=()=>resolver(o,false);
     el.appendChild(d); });
+}
+async function resolverMuestra(o,aprobar){
+  const r=await TLConfirm(aprobar?{titulo:"¿Aprobar la muestra "+o.codigo+"?",texto:"Pasará a Alistar pedidos para que el almacén la prepare.",campo:{label:"Comentario (opcional)",opcional:true},si:"Sí, aprobar"}
+    :{titulo:"¿Rechazar la muestra "+o.codigo+"?",texto:"La orden quedará anulada.",campo:{label:"Explica al vendedor por qué",min:5},si:"Rechazar",tono:"peligro"});
+  if(!r.ok) return;
+  try{ const j=await api({action:"aprobarMuestra",codigo:o.codigo,aprobar,comentario:r.valor||""}); reemplazar(j.orden); estadosPrev&&(estadosPrev[o.codigo]=firma(j.orden));
+    toast(aprobar?"✅ Muestra aprobada":"Muestra rechazada"); renderSolicitudes(); renderLista(); }
+  catch(e){ toast(msgError(e)); }
 }
 async function resolver(o,aprobar){
   const anul=o.sol.tipo==="anulacion";
@@ -354,9 +402,10 @@ async function resolver(o,aprobar){
 function pasosDe(o){
   const p=[];
   if(o._soloEnvios){ p.push({k:"envios",t:"📦 Copiar para Envíos",d:"",msg:()=>msgEnvios(o)}); return p; }
-  if(!o.c) p.push({k:"link",t:"Enviar link al cliente",d:"Para que llene su comprobante y datos de envío.",msg:()=>msgLink(o),tel:o.telCliente});
-  p.push({k:"envios",t:"📦 Enviar a Envíos",d:"Grupo de almacén: productos a alistar, sin datos de facturación.",msg:()=>msgEnvios(o)});
-  if(o.c) p.push({k:"comprob",t:"📄 Enviar a Comprobantes",d:"Grupo comercial: factura o boleta y guía de remisión.",msg:()=>msgComprobantes(o)});
+  if(!o.c) p.push({k:"link",t:"Enviar link al cliente",d:o.sinSalida?"Para que llene los datos de su comprobante.":"Para que llene su comprobante y datos de envío.",msg:()=>msgLink(o),tel:o.telCliente});
+  if(omPend(o)) return p;
+  if(!o.sinSalida) p.push({k:"envios",t:"📦 Enviar a Envíos",d:"Grupo de almacén: productos a alistar, sin datos de facturación.",msg:()=>msgEnvios(o)});
+  if(o.c) p.push({k:"comprob",t:"📄 Enviar a Comprobantes",d:o.tipo==="OM"?"Grupo comercial: solo guía de remisión, sin factura.":"Grupo comercial: factura o boleta y guía de remisión.",msg:()=>msgComprobantes(o)});
   return p;
 }
 function botonesPasos(o,cont,grande){
@@ -375,7 +424,7 @@ function botonesPasos(o,cont,grande){
 function mostrarCreada(o){
   creada=o; $("#c-codigo").textContent=o.codigo;
   const cont=$("#c-pasos"); cont.innerHTML=""; botonesPasos(o,cont,true);
-  $("#c-nota").textContent=o.c?"":"Cuando el cliente complete sus datos te sonará un aviso y podrás enviar la orden al grupo de Comprobantes desde Mis órdenes.";
+  $("#c-nota").textContent=omPend(o)?"🧪 Esta muestra debe aprobarla una persona autorizada para aprobar muestras (no quien la creó). Cuando la aprueben te sonará un aviso y podrás enviarla a Envíos y a Comprobantes desde Mis órdenes.":o.c?"":"Cuando el cliente complete sus datos te sonará un aviso y podrás enviar la orden al grupo de Comprobantes desde Mis órdenes.";
   tab("creada");
 }
 $("#c-otra").onclick=()=>tab("nueva");
@@ -406,12 +455,18 @@ function renderLista(){
     if(fe==="activas"){ if(o.estado==="Despachado"||o.estado==="Anulada") return false; }
     else if(fe==="anuladas"){ if(o.estado!=="Anulada") return false; }
     else if(fe==="sindatos"){ if(o.c) return false; }
+    else if(fe==="muestras"){ if(!mAfuera(o)) return false; }
     else if(fe && o.estado!==fe) return false;
     if(q){ const h=(o.codigo+" "+(o.c?o.c.nombre+" "+o.c.doc:"")+" "+o.vendedor).toLowerCase(); if(!h.includes(q)) return false; }
     return true; });
   const el=$("#lista"); el.innerHTML="";
   const n=[...nuevos].filter(c=>ordenes.some(o=>o.codigo===c)).length;
   $("#banner-nuevos").hidden=!n; $("#banner-nuevos").textContent=n===1?"🔔 1 cliente completó sus datos. Envía su orden a Comprobantes.":"🔔 "+n+" clientes completaron sus datos. Envía sus órdenes a Comprobantes.";
+  const afuera=ordenes.filter(mAfuera), venc=afuera.filter(o=>mEstado(o).venc).length, bm=$("#banner-muestras");
+  if(bm){ bm.hidden=!afuera.length||fe==="muestras"; bm.className="banner-muestras"+(venc?" venc":"");
+    bm.textContent="🧪 "+afuera.length+(afuera.length===1?" muestra afuera":" muestras afuera")+(venc?" · ⚠️ "+venc+(venc===1?" vencida":" vencidas"):"")+" · Ver";
+    bm.onclick=()=>{ $("#f-estado").value="muestras"; renderLista(); }; }
+  if(fe==="muestras") list.sort((a,b)=>(mVence(a)||Infinity)-(mVence(b)||Infinity));
   if(!list.length){ el.innerHTML='<p class="vacio">'+(ordenes.length?"No hay órdenes con ese filtro.":"Aún no hay órdenes.")+'</p>'; return; }
   list.forEach(o=>{
     const anulada=o.estado==="Anulada", pendSol=!!(o.sol&&o.sol.estado==="Solicitada");
@@ -426,11 +481,16 @@ function renderLista(){
         (anulada&&o.devolverEstante?' <span class="chip-e alerta">Devolver al estante</span>':'')+
         (o.pago==="Crédito"?' <span class="chip-e">💳 Crédito '+(o.creditoDias||"?")+' días</span>':'')+
         (horarioTxt(o)&&o.estado!=="Entregado"&&!anulada?' <span class="chip-e aviso">🕒 '+esc(horarioTxt(o))+'</span>':'')+
-        (o.ajustes||[]).map(a=>' <span class="chip-e '+(a.recibido?'':'alerta')+'">↩️ Regresó '+esc(a.items.map(x=>x.q+' × '+x.p).join(', '))+(a.recibido?' · ✓ en almacén':' · falta recibir en almacén')+(a.reemplazo?' · repone '+esc(a.reemplazo):'')+'</span>').join('')+
+        (o.ajustes||[]).map(a=>a.tipo==="venta"?' <span class="chip-e despachado">💰 Vendido en '+esc(a.od)+': '+esc(a.items.map(x=>x.q+' × '+x.p).join(', '))+'</span>':
+          a.tipo==="obsequio"?' <span class="chip-e">🎁 Se quedó sin cobro: '+esc(a.items.map(x=>x.q+' × '+x.p).join(', '))+' · '+esc(a.recibido)+'</span>':
+          ' <span class="chip-e '+(a.recibido?'':'alerta')+'">↩️ Regresó '+esc(a.items.map(x=>x.q+' × '+x.p).join(', '))+(a.recibido?' · ✓ en almacén':' · falta recibir en almacén')+(a.reemplazo?' · repone '+esc(a.reemplazo):'')+'</span>').join('')+
+        (o.tipo==="OM"&&o.aprob?(o.aprob.estado==="Por aprobar"&&!anulada?' <span class="chip-e alerta">⏳ Muestra por aprobar: el almacén aún no la ve</span>':o.aprob.estado==="Aprobada"?' <span class="chip-e">✅ Aprobada por '+esc(o.aprob.por)+'</span>':o.aprob.estado==="Rechazada"?' <span class="chip-e alerta">❌ Rechazada por '+esc(o.aprob.por)+': '+esc(o.aprob.comentario||"")+'</span>':''):'')+
+        (o.tipo==="OM"&&!anulada&&!omPend(o)?(mAfuera(o)?' <span class="chip-e '+mEstado(o).cls+'">🧪 En préstamo · '+esc(mEstado(o).txt)+'</span>':(o.estado==="Despachado"||o.estado==="Entregado"?' <span class="chip-e despachado">🧪 Muestra cerrada</span>':' <span class="chip-e">🧪 Muestra · '+o.muestra.dias+' días · '+esc(o.muestra.final)+'</span>')):'')+
+        (o.sinSalida?' <span class="chip-e tipo">🧪 Venta de la muestra '+esc(o.sinSalida)+' · no sale del almacén</span>':'')+
         (bloqueaSalida(o)&&!anulada&&o.estado!=="Despachado"&&o.estado!=="Entregado"?' <span class="chip-e alerta">⛔ No sale hasta confirmar el pago</span>':'')+
         (o.config&&o.config.fabrica?' <span class="chip-e">⚙️ Configuración de fábrica</span>':'')+
         (o.canal==="Dropshipping"?' <span class="chip-e tipo">🛒 Dropshipping · '+esc(o.distribuidor)+'</span>':'')+
-        (o.tipo&&o.tipo!=="OD"?' <span class="chip-e tipo">🔁 '+esc(o.tipo)+(o.caso?' · '+esc(o.caso):'')+'</span>':'')+
+        (o.tipo&&o.tipo!=="OD"&&o.tipo!=="OM"?' <span class="chip-e tipo">🔁 '+esc(o.tipo)+(o.caso?' · '+esc(o.caso):'')+'</span>':'')+
         (o.tipo==="OCA"&&o.devolver&&!o.recibidoFalla&&!anulada?' <span class="chip-e '+(diasDesde(o)>15?'alerta':'aviso')+'">↩️ Falta recibir '+o.devolver.q+' × '+esc(o.devolver.modelo)+(diasDesde(o)!=null?' ('+diasDesde(o)+' días)':'')+'</span>':'')+
         (o.tipo==="OCA"&&o.recibidoFalla?' <span class="chip-e despachado">✓ Equipo con falla recibido ('+esc(o.recibidoFalla.caso)+')</span>':'')+
         (o.comprobante?' <span class="chip-e despachado">🧾 '+esc(o.comprobante.numero)+(o.comprobante.sunat==="Aceptado"?' ✓ SUNAT':'')+(o.comprobante.forma==="Crédito"?' · crédito':'')+'</span>':'')+
@@ -439,10 +499,11 @@ function renderLista(){
         (o.clave&&!anulada?' <span class="chip-e clave">🔑 Clave agencia: '+esc(o.clave)+(claveRetenida(o)?' · 🔒 retenida':'')+'</span>':'')+'</div>'+
       '<div class="dest-l">'+esc(lugarCorto(o))+(o.embalaje?' · '+esc(o.embalaje):'')+'</div>'+
       (c&&c.atencion?'<div class="dest-l">Atención a: '+esc(c.atencion.nombre)+'</div>':'')+
-      '<div class="items">'+(o.ajustes&&o.ajustes.length?'<b>Se quedó con:</b> '+(netos(o).filter(x=>x.q>0).map(x=>esc(TLprod(x,false))).join(", ")||"nada"):o.productos.map(x=>esc(TLprod(x,false))).join(", "))+'</div>';
+      (o.tipo==="OM"&&o.muestra?'<div class="dest-l">🎯 '+esc(o.muestra.motivo)+(o.muestra.flete==="Cliente"?' · flete lo paga el cliente':'')+'</div>':'')+
+      '<div class="items">'+(o.ajustes&&o.ajustes.length?'<b>'+(o.tipo==="OM"?'Sigue afuera:':'Se quedó con:')+'</b> '+(netos(o).filter(x=>x.q>0).map(x=>esc(TLprod(x,false))).join(", ")||"nada"):o.productos.map(x=>esc(TLprod(x,false))).join(", "))+'</div>';
     if(pendSol) h+='<div class="sol-box">'+detalleSol(o)+'</div>';
     else if(o.sol&&o.sol.estado==="Rechazada"&&!anulada) h+='<div class="sol-box"><b>Solicitud rechazada por '+esc(o.sol.aprobadoPor)+'</b>'+esc(o.sol.comentario||"")+'</div>';
-    if(rol("almacen","admin") && !anulada){
+    if(rol("almacen","admin") && !anulada && !omPend(o)){
       h+='<div class="states">'+ESTADOS.map((s,i)=>'<button type="button" data-s="'+s+'" class="'+(i<=idx?"done":"")+'">'+s+'</button>').join("")+'</div>'+
         '<div class="bultos" hidden><label for="b-'+o.codigo+'">¿Cuántos bultos?</label><input id="b-'+o.codigo+'" type="tel" inputmode="numeric" value="'+(o.bultos||1)+'"><button type="button" class="btn sun" data-a="emb-ok">Confirmar</button><button type="button" class="btn" data-a="emb-no">Cancelar</button></div>';
     }
@@ -452,7 +513,10 @@ function renderLista(){
       h+='<button type="button" class="btn" data-a="corregir">Corregir pedido</button><button type="button" class="btn peligro" data-a="anular">Anular</button>';
     if(o.pago!=="Cancelado"&&o.pago!=="Sin cobro"&&!anulada&&(rol("admin","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn primary" data-a="saldo">💰 Pago completo'+(claveRetenida(o)?': enviar clave':'')+'</button>';
     if(rol("admin")&&(o.estado!=="Pendiente")) h+='<button type="button" class="btn" data-a="atras">↩️ '+(anulada?'Reactivar':'Retroceder')+'</button>';
-    if((o.estado==="Despachado"||o.estado==="Entregado")&&(rol("admin","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn" data-a="ajuste">↩️ No recibió todo / cambio en la entrega</button>';
+    const esDueno=rol("admin","supervisor")||o.vendedor===U.nombre;
+    if(mAfuera(o)&&esDueno) h+='<button type="button" class="btn" data-a="m-dev">↩️ Devuelve la muestra</button><button type="button" class="btn primary" data-a="m-venta">💰 Se vende</button>'+
+      (rol("admin","supervisor")?'<button type="button" class="btn" data-a="m-obs">🎁 Se queda sin cobro</button>':'');
+    else if(o.tipo!=="OM"&&!o.sinSalida&&(o.estado==="Despachado"||o.estado==="Entregado")&&esDueno) h+='<button type="button" class="btn" data-a="ajuste">↩️ No recibió todo / cambio en la entrega</button>';
     if(!anulada&&o.estado!=="Entregado"&&(rol("admin","almacen","supervisor")||o.vendedor===U.nombre)) h+='<button type="button" class="btn" data-a="horario">🕒 '+(horarioTxt(o)?'Cambiar horario':'Horario de entrega')+'</button>';
     if(o.config&&!o.config.fabrica) h+='<button type="button" class="btn" data-a="vercfg">⚙️ Ver configuración</button>';
     if(o.hist&&o.hist.length) h+='<button type="button" class="btn" data-a="hist">Historial</button>';
@@ -471,6 +535,9 @@ function renderLista(){
     on("saldo",()=>liberarClave(o));
     on("atras",()=>retroceder(o));
     on("ajuste",()=>registrarAjuste(o));
+    on("m-dev",()=>cierreMuestra(o,"devolucion"));
+    on("m-obs",()=>cierreMuestra(o,"obsequio"));
+    on("m-venta",()=>cierreMuestra(o,"venta"));
     on("horario",()=>cambiarHorario(o));
     on("visto",()=>{visto(o.codigo);renderLista()});
     d.querySelectorAll(".states button").forEach(b=>b.onclick=()=>{
@@ -518,6 +585,34 @@ async function registrarAjuste(o){
     (o.comprobante?"🧾 Comprobante "+o.comprobante.numero+": revisar nota de crédito.":"")].filter(Boolean).join("\n");
   const g=await TLConfirm({titulo:"✓ Cambio registrado",texto:"Avisa a Comprobantes y al almacén. El almacén confirmará cuando lleguen los productos.",si:"📋 Copiar aviso",no:"Cerrar"});
   if(g.ok){ await copiar(aviso); toast("📋 Aviso copiado: pégalo en el grupo"); }
+}
+/* Cierre de una muestra: se elige cuántas unidades de cada producto devuelve, compra o se quedan sin cobro. */
+async function cierreMuestra(o,tipo){
+  const n=netos(o), cant=n.map(x=>tipo==="venta"?0:x.q);
+  const T={devolucion:["↩️ "+o.codigo+": ¿qué devuelve?","Marca cuántos regresan al almacén. El almacén confirmará cuando lleguen.","Registrar devolución"],
+    venta:["💰 "+o.codigo+": ¿qué compra el cliente?","Se abrirá una orden de venta con esos productos. No pasa por el almacén porque ya están con el cliente.","Continuar a la venta"],
+    obsequio:["🎁 "+o.codigo+": ¿qué se queda sin cobro?","Queda registrado que lo apruebas tú. No regresa al almacén ni se factura.","Aprobar"]}[tipo];
+  const p=TLConfirm({titulo:T[0],
+    html:'<p>'+T[1]+'</p>'+n.map((x,i)=>x.q>0?'<div class="ajuste-lin"><span>'+esc(TLprod(x,false))+'<br><small style="color:var(--muted)">Afuera: '+x.q+'</small></span><input type="tel" inputmode="numeric" class="aj-q" data-i="'+i+'" data-max="'+x.q+'" value="'+cant[i]+'" aria-label="Cantidad"></div>':'').join(""),
+    campo:tipo==="venta"?null:{label:tipo==="obsequio"?"¿Por qué se queda sin cobro?":"Comentario (opcional)",placeholder:tipo==="obsequio"?"Ej.: cortesía por la compra de 50 equipos (OD-0120)":"Ej.: llegó con la caja dañada",min:tipo==="obsequio"?10:0,opcional:tipo!=="obsequio"},
+    si:T[2],tono:tipo==="obsequio"?"peligro":""});
+  document.querySelectorAll(".tlc .aj-q").forEach(inp=>{ inp.onfocus=()=>inp.select(); inp.oninput=()=>{ inp.value=inp.value.replace(/\D/g,""); const v=Math.min(+inp.dataset.max,parseInt(inp.value,10)||0); if(+inp.value>v) inp.value=v; cant[+inp.dataset.i]=v; }; });
+  const r=await p; if(!r.ok) return;
+  const items=cant.map((q,i)=>({i,q})).filter(x=>x.q>0);
+  if(!items.length){ toast("Indica al menos un producto"); return; }
+  if(tipo==="venta") return iniciarVentaMuestra(o,items);
+  try{ const j=await api({action:"ajusteEntrega",codigo:o.codigo,items,tipo,motivo:r.valor||""}); reemplazar(j.orden); renderLista();
+    toast(tipo==="obsequio"?"🎁 Registrado":"↩️ Devolución registrada. Avisa al almacén para que la reciba."); }
+  catch(e){ toast(msgError(e)); }
+}
+function iniciarVentaMuestra(o,items){
+  const n=netos(o); limpiarNueva();
+  S.deMuestra={codigo:o.codigo,items}; S.tipoOrden="Venta"; S.quien="Los lleno yo"; seg($("#quien"),"quien");
+  S.prefillC=o.c?Object.assign({},o.c,{comprobante:"Boleta"}):null; S.destino=(o.c&&o.c.destino)||"Lima";
+  S.lineas=items.map(it=>{ const x=n[it.i], cat=catalogo.find(p=>p.n===x.p&&(p.s||"")===(x.s||""));
+    return {p:x.p,n:x.p,s:x.s||"",q:it.q,maxQ:it.q,mi:it.i,pu:(cat&&cat.pv)||0,st:null,cfg:false,pastoral:false,tuboTipo:"",vaTubo:false,tuboQ:0,tuboPropio:false}; });
+  $("#obs").value="Venta de la muestra "+o.codigo;
+  renderLineas(); sync(); tab("nueva"); window.scrollTo(0,0);
 }
 async function cambiarHorario(o){
   let fecha=o.fechaEntrega||"";
@@ -594,7 +689,7 @@ function tab(n){
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 function aplicarRol(){
   $("#who-n").textContent=U?U.nombre:""; $("#who").hidden=!U;
-  const vis={nueva:rol("vendedor","admin"),ordenes:true,imprimir:rol("almacen","admin"),solicitudes:rol("supervisor")};
+  const vis={nueva:rol("vendedor","admin"),ordenes:true,imprimir:rol("almacen","admin"),solicitudes:rol("supervisor","aprobarOM")};
   document.querySelectorAll(".tabs button").forEach(b=>b.hidden=!vis[b.dataset.tab]);
   $("#t-ordenes").firstChild.textContent=(rol("vendedor")&&!rol("almacen","admin"))?"Mis órdenes":"Órdenes";
   if(soloAlmacen()) $("#f-estado").value="activas";
